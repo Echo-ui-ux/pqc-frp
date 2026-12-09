@@ -500,9 +500,13 @@ transport.pq.trustedPeerKeys = ["..."]
 - 新增单元测试：
   - `pq_strict_test.go`：策略校验、真实 TLS 混合握手、拒绝纯 X25519、拒绝 TLS 1.2
   - `pq_identity_test.go`：ML-DSA 双向握手、未固定公钥拒绝、非 TLS 拒绝、错误密钥文件拒绝
+  - `pq_replay_test.go`：跨连接重放拒绝（旧服务端 Hello 重放到新客户端、旧客户端 Hello 与证明重放到新服务端均失败），以及 rogue server 场景——客户端拒绝伪造身份且只向未固定服务端暴露一条客户端 Hello 帧，任何应用数据（含 FRP 登录消息与 auth.token）都不可能到达它
 - `pq-frp/smoke.py` 覆盖：
   - TCPMux 开/关两种模式的真实代理数据往返
-  - 未固定客户端身份被拒绝
+  - 多客户端信任：服务端固定多个客户端公钥，两个 frpc 同时接入并各自完成代理往返
+  - 断线重连：重启 frps 后 frpc 自动重连并恢复代理
+  - 未固定客户端身份被拒绝，并断言服务端日志明确记录 `PQC-FRP rejected client connection` 与 `is not trusted`
+  - 示例配置校验：`tomllib` 解析 `frps.example.toml` / `frpc.example.toml` 的顶层结构，并用真实二进制以替换占位符后的示例配置互相连通
 
 ### 3.6 修改文件一览
 
@@ -512,6 +516,7 @@ transport.pq.trustedPeerKeys = ["..."]
 - `pkg/transport/pq_identity.go`
 - `pkg/transport/pq_strict_test.go`
 - `pkg/transport/pq_identity_test.go`
+- `pkg/transport/pq_replay_test.go`
 - `pkg/config/v1/common.go`
 - `pkg/config/v1/client.go`
 - `pkg/config/v1/server.go`
