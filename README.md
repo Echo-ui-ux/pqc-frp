@@ -2,7 +2,7 @@
 
 基于官方 [FRP](https://github.com/fatedier/frp) v0.72.0（commit `bafec21abce5f91ae4a05b4bd19c55543c263128`）改造的后量子加密 FRP。
 
-PQC-FRP 在 frpc 与 frps 之间同时提供 **TLS 1.3 混合后量子密钥交换** 和 **ML-DSA-65 双向身份认证**，并移除无法执行同一策略的旁路入口。它面向希望提前抵御“先保存密文、以后再量子解密”风险的自建 FRP 场景。
+PQC-FRP 在 frpc 与 frps 之间同时提供 **TLS 1.3 混合后量子密钥交换** 和 **ML-DSA-65 双向身份认证**，并拒绝或禁用无法执行同一策略的旁路入口。它面向希望提前抵御“先保存密文、以后再量子解密”风险的自建 FRP 场景。
 
 ---
 
@@ -10,7 +10,7 @@ PQC-FRP 在 frpc 与 frps 之间同时提供 **TLS 1.3 混合后量子密钥交�
 
 ### 1.1 是什么
 
-PQC-FRP 是 frp v0.72.0 的完整源码分支，不是补丁包，也不是重新实现的代理协议。正常 frpc/frps 的功能（TCP 代理、TCPMux 等）保留，但客户端到服务端的连接被强制要求：
+PQC-FRP 是 frp v0.72.0 的完整源码分支，不是补丁包，也不是重新实现的代理协议。基于 TCP 的功能（TCP 代理、TCPMux 等）保留，但客户端到服务端的连接被强制要求：
 
 1. **传输层**：TLS 1.3，密钥交换只允许 `X25519MLKEM768`（X25519 与 ML-KEM-768 的混合组，FIPS 203）。
 2. **身份层**：在 TLS 通道内执行 ML-DSA-65（FIPS 204）双向身份握手，双方公钥必须预先固定。
@@ -30,7 +30,7 @@ PQC-FRP 的应对方式：
 
 **受保护的范围：**
 
-- frpc → frps 的 TCP 连接，包括控制连接、工作连接和访客连接（TCPMux 开启或关闭均如此）。
+- frpc → frps 的 TCP 连接，包括控制连接、工作连接和访客连接。TCPMux 开启时这些流共享同一条物理连接的握手；关闭时每条物理连接各自握手。
 - 每条底层 TCP 连接在进入 FRP 消息解析或 yamux 之前完成 ML-DSA 身份握手。
 
 **不受保护或不能声称完全后量子安全的部分：**
@@ -46,7 +46,7 @@ PQC-FRP 的应对方式：
 
 - frpc 只支持 `tcp` 传输；`kcp`、`quic`、`websocket`、`wss` 会被配置校验拒绝。
 - frps 不允许启用 `kcpBindPort`、`quicBindPort`、`sshTunnelGateway.bindPort`。
-- 必须是 TLS + 双向证书校验；frps 必须配置 `transport.tls.force = true` 和 `trustedCaFile`。
+- 必须是 TLS + 双向证书校验；frps 必须处于强制 TLS 模式（配置 `trustedCaFile` 后会自动把 `transport.tls.force` 置为 true，也可显式配置）。
 - 两端都必须是 PQC-FRP 二进制，原版 frp 无法与它建立连接。
 - 每个客户端应使用独立的 ML-DSA 密钥，密钥文件必须妥善保管。
 - 仅验证了 Linux/Windows/macOS/FreeBSD 的编译打包；运行验证以 Linux 为主。
@@ -96,7 +96,7 @@ CGO_ENABLED=0 go build -o bin/pqc-keygen ./cmd/pqc-keygen
 
 ### 2.2 生成证书与 ML-DSA 密钥
 
-在可信的管理机（或 A 上临时执行）克隆源码，使用仓库内脚本：
+在可信的离线管理机上克隆源码，使用仓库内脚本：
 
 ```bash
 git clone https://github.com/Echo-ui-ux/pqc-frp.git
@@ -113,6 +113,8 @@ python3 pq-frp/create-certs.py --server-name frps.example.com --output certs
 ./bin/pqc-keygen -dir certs -name client
 ```
 
+> 如果使用下载的构建产物而不是源码编译，请把 `./bin/pqc-keygen` 换成产物目录下的 `./pqc-keygen`；证书脚本需要管理机具备 `python3` 和 `openssl`。
+
 会得到：
 
 - 服务端：`certs/server.pqkey`、`certs/server.pub`
@@ -126,6 +128,14 @@ python3 pq-frp/create-certs.py --server-name frps.example.com --output certs
 - 每个真实客户端都应生成自己独立的 ML-DSA 密钥。
 
 ### 2.3 分发文件
+
+先在 A、B 上创建目录：
+
+```bash
+sudo mkdir -p /opt/pqc-frp
+```
+
+然后分发：
 
 ```bash
 # A 服务器
@@ -182,6 +192,8 @@ openssl rand -hex 32
 ```
 
 将结果同时填入 A 和 B 的 `auth.token`。
+
+如果接入多个客户端，把每个客户端各自的公钥文件都加入列表，例如 `transport.pq.trustedPeerKeys = ["client1.pub", "client2.pub"]`；不要共用同一个客户端私钥。
 
 ### 2.5 客户端配置
 
@@ -331,13 +343,13 @@ sudo journalctl -u pqc-frp-client -n 100 --no-pager
 - A 的 frps 日志出现：
   - `client login info: ip [...]`
   - `new proxy [example] type [tcp] success`
-- 两端都没有 `PQC-FRP identity handshake failed`。
+- 两端都没有身份握手失败日志。
 
-握手失败时 frpc 会记录：
+握手失败时的日志取决于被拒绝的一侧：
 
-```text
-PQC-FRP identity handshake failed: ... is not trusted
-```
+- frps 拒绝客户端：`PQC-FRP rejected client connection: identity handshake failed: client ML-DSA identity sha256:... is not trusted`
+- frpc 拒绝服务端：`PQC-FRP identity handshake failed: server ML-DSA identity sha256:... is not trusted`
+- 服务端拒绝后，客户端也可能只看到 `PQC-FRP identity handshake failed: ... EOF` 或连接被重置。
 
 通常是对端公钥没有加入 `trustedPeerKeys`，或两端公钥文件放反。
 
@@ -373,8 +385,8 @@ sudo journalctl -u pqc-frp-server | grep "PQC-FRP rejected a non-TLS client conn
 | `PQC-FRP requires transport.pq.trustedPeerKeys` | 未配置对端公钥 |
 | `PQC-FRP requires transport.tls.force to be true` | frps 未强制 TLS |
 | `PQC-FRP requires client certificate verification...` | frps 未配置 `trustedCaFile` |
-| `PQC-FRP disables KCP, QUIC and SSH tunnel gateway listeners` | 仍启用了 KCP/QUIC/SSH 网关端口 |
-| `PQC-FRP requires transport.protocol "tcp"` | frpc 使用了 kcp/quic/websocket/wss |
+| `PQC-FRP disables kcpBindPort` / `quicBindPort` / `sshTunnelGateway.bindPort` | 配置校验阶段发现仍启用了对应入口；运行时对应错误为 `PQC-FRP disables KCP, QUIC and SSH tunnel gateway listeners` |
+| `PQC-FRP requires transport.protocol to be "tcp", got ...` | frpc 使用了 kcp/quic/websocket/wss |
 | `... is not trusted` | 对端公钥未加入 `trustedPeerKeys` |
 | `x509: certificate signed by unknown authority` | 两端 CA 不一致或未配置 `trustedCaFile` |
 | `x509: certificate is valid for ..., not ...` | `serverName` 与证书 SAN 不一致 |
@@ -392,7 +404,9 @@ sudo journalctl -u pqc-frp-server | grep "PQC-FRP rejected a non-TLS client conn
 9. `create-certs.py` 和 `pqc-keygen` 不覆盖已有文件，重试时换新目录或新名称。
 10. `ProtectSystem=strict` 下如果配置了文件日志，需要 `ReadWritePaths=`。
 11. 防火墙只需放行 7000/tcp，除非你主动暴露代理端口。
-12. X.509 证书仍是传统算法，不能宣称整个栈完全后量子安全。
+12. 示例 systemd 清空了 capability，不适合监听低于 1024 的端口；改用高位端口或按需配置 capability。
+13. X.509 证书仍是传统算法，不能宣称整个栈完全后量子安全。
+14. 两端 `transport.tcpMux` 必须一致，否则连接无法正常工作；示例均为 true。
 
 ---
 
@@ -425,10 +439,13 @@ sudo journalctl -u pqc-frp-server | grep "PQC-FRP rejected a non-TLS client conn
 | 通道绑定 | TLS exporter，label `pqc-frp identity channel binding v1`，长度 32 |
 | 签名上下文 | `pqc-frp identity v1` |
 | Transcript | SHA-512(`pqc-frp identity transcript v1` + 通道绑定 + 双方 nonce + 双方公钥) |
+| 服务端签名 | 对 transcript 签名 |
 | 客户端签名 | 对 SHA-512(transcript + signatureS) 签名，绑定服务端签名 |
 | 身份 ID | 公钥 SHA-256 指纹，格式 `sha256:<hex>` |
 | 超时 | 15 秒 |
 | 信任模型 | 对端公钥必须精确命中 `transport.pq.trustedPeerKeys` 中的公钥 |
+
+身份层还会在 `pqTLSBinding` 中再次确认连接为 TLS 1.3、组为 X25519MLKEM768，并用 exporter 派生通道绑定；不满足则直接拒绝。
 
 握手接入点：
 
@@ -448,8 +465,8 @@ transport.pq.trustedPeerKeys = ["..."]
 
 校验规则：
 
-- frpc：必须 `protocol = "tcp"`、`tls.enable = true`、配置 `pq.keyFile` 和至少一个 `trustedPeerKeys`。
-- frps：必须 `tls.force = true`、配置 `tls.certFile`、`tls.keyFile`、`tls.trustedCaFile`、`pq.keyFile` 和至少一个 `trustedPeerKeys`。
+- frpc：生效配置必须为 `protocol = "tcp"` 且 TLS 已启用（两项都有默认值），并配置 `pq.keyFile` 和至少一个 `trustedPeerKeys`。
+- frps：TLS 必须处于强制模式（配置 `tls.trustedCaFile` 时 `Complete()` 会自动把 `tls.force` 置为 true，也可显式配置），并配置 `tls.certFile`、`tls.keyFile`、`tls.trustedCaFile`、`pq.keyFile` 和至少一个 `trustedPeerKeys`。
 - frps 的 `kcpBindPort`、`quicBindPort`、`sshTunnelGateway.bindPort` 必须为 0。
 - 运行时再次校验，避免只依赖配置层。
 
@@ -504,6 +521,7 @@ transport.pq.trustedPeerKeys = ["..."]
 - `.github/workflows/pq-build.yml`
 - `go.mod`
 - `pkg/util/version/version.go`
+- `.gitignore`（忽略 `__pycache__/`、`*.pyc`）
 - `README.md`
 
 ---
