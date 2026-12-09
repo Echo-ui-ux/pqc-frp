@@ -9,9 +9,6 @@ proxyBindAddr = "127.0.0.1"
 kcpBindPort = 0
 quicBindPort = 0
 
-[sshTunnelGateway]
-bindPort = 0
-
 transport.tcpMux = true
 transport.tls.force = true
 transport.tls.certFile = "server.crt"
@@ -23,3 +20,7 @@ transport.pq.keyFile = "server.pqkey"
 transport.pq.trustedPeerKeys = ["client.pub"]
 
 auth.token = "REPLACE_WITH_RANDOM_SECRET"
+
+# Keep this table last so the top-level keys above stay top-level.
+[sshTunnelGateway]
+bindPort = 0

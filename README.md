@@ -169,9 +169,6 @@ proxyBindAddr = "127.0.0.1"
 kcpBindPort = 0
 quicBindPort = 0
 
-[sshTunnelGateway]
-bindPort = 0
-
 transport.tcpMux = true
 transport.tls.force = true
 transport.tls.certFile = "server.crt"
@@ -183,6 +180,10 @@ transport.pq.keyFile = "server.pqkey"
 transport.pq.trustedPeerKeys = ["client.pub"]
 
 auth.token = "替换为两端相同的随机值"
+
+# 表必须放在文件末尾，否则后面的顶层键会被解析到该表下面
+[sshTunnelGateway]
+bindPort = 0
 ```
 
 生成共享 token：
