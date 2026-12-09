@@ -1,0 +1,84 @@
+name: PQC-FRP build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pq-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Static checks, unit tests and end-to-end smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          check-latest: true
+      - name: Check formatting
+        run: |
+          set -eu
+          files="client/connector.go server/service.go pkg/transport/pq_strict.go pkg/transport/pq_identity.go pkg/transport/pq_strict_test.go pkg/transport/pq_identity_test.go pkg/config/v1/common.go pkg/config/v1/client.go pkg/config/v1/server.go pkg/config/v1/validation/client.go pkg/config/v1/validation/server.go cmd/pqc-keygen/main.go"
+          unformatted="$(gofmt -l $files)"
+          if [ -n "$unformatted" ]; then
+            echo "unformatted files: $unformatted"
+            exit 1
+          fi
+      - name: Vet the PQC transport package
+        run: go vet -tags noweb ./pkg/transport
+      - name: Unit tests (real TLS hybrid handshake and ML-DSA identity)
+        run: go test -tags noweb -count=1 -v ./pkg/transport
+      - name: Compile client and server packages
+        run: go test -tags noweb -run '^$' ./client/... ./server/...
+      - name: Build binaries
+        run: |
+          set -eu
+          mkdir -p bin
+          CGO_ENABLED=0 go build -trimpath -tags frpc,noweb -o bin/frpc ./cmd/frpc
+          CGO_ENABLED=0 go build -trimpath -tags frps,noweb -o bin/frps ./cmd/frps
+          CGO_ENABLED=0 go build -trimpath -o bin/pqc-keygen ./cmd/pqc-keygen
+      - name: End-to-end smoke test
+        run: python3 pq-frp/smoke.py
+
+  build:
+    name: Package ${{ matrix.os }}-${{ matrix.arch }}
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, windows, darwin, freebsd]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          check-latest: true
+      - name: Cross-compile release binaries
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+        run: |
+          set -eu
+          mkdir -p dist
+          ext=''
+          if [ "$GOOS" = "windows" ]; then ext='.exe'; fi
+          go build -trimpath -tags frpc,noweb -o "dist/frpc$ext" ./cmd/frpc
+          go build -trimpath -tags frps,noweb -o "dist/frps$ext" ./cmd/frps
+          go build -trimpath -o "dist/pqc-keygen$ext" ./cmd/pqc-keygen
+          cp pq-frp/frpc.example.toml pq-frp/frps.example.toml pq-frp/README.md LICENSE dist/
+          (cd dist && sha256sum "frpc$ext" "frps$ext" "pqc-keygen$ext" > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pqc-frp-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error

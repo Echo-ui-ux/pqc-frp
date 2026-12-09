@@ -1,0 +1,25 @@
+# PQC-FRP server example.
+# Copy this file to frps.toml and replace every placeholder before use.
+
+bindAddr = "0.0.0.0"
+bindPort = 7000
+proxyBindAddr = "127.0.0.1"
+
+# Alternate client entry points must stay disabled.
+kcpBindPort = 0
+quicBindPort = 0
+
+[sshTunnelGateway]
+bindPort = 0
+
+transport.tcpMux = true
+transport.tls.force = true
+transport.tls.certFile = "server.crt"
+transport.tls.keyFile = "server.key"
+transport.tls.trustedCaFile = "ca.crt"
+
+# ML-DSA-65 identity. Generate with: pqc-keygen -dir . -name server
+transport.pq.keyFile = "server.pqkey"
+transport.pq.trustedPeerKeys = ["client.pub"]
+
+auth.token = "REPLACE_WITH_RANDOM_SECRET"

@@ -1,0 +1,27 @@
+# PQC-FRP client example.
+# Copy this file to frpc.toml and replace every placeholder before use.
+
+serverAddr = "frps.example.com"
+serverPort = 7000
+
+transport.protocol = "tcp"
+transport.tcpMux = true
+transport.tls.enable = true
+transport.tls.disableCustomTLSFirstByte = true
+transport.tls.serverName = "frps.example.com"
+transport.tls.certFile = "client.crt"
+transport.tls.keyFile = "client.key"
+transport.tls.trustedCaFile = "ca.crt"
+
+# ML-DSA-65 identity. Generate with: pqc-keygen -dir . -name client
+transport.pq.keyFile = "client.pqkey"
+transport.pq.trustedPeerKeys = ["server.pub"]
+
+auth.token = "REPLACE_WITH_RANDOM_SECRET"
+
+[[proxies]]
+name = "example"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 8080
+remotePort = 18080
