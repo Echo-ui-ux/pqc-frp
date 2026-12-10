@@ -136,7 +136,8 @@ chmod 600 client.key client.pqkey frpc.toml
 - `go test ./pkg/transport`：包含真实 TLS 1.3 混合握手、拒绝纯 X25519、拒绝 TLS 1.2、ML-DSA 双向认证成功与拒绝未固定公钥、跨连接重放拒绝（服务端 Hello 重放与客户端 Hello/证明重放均失败）、rogue server 拒绝且客户端不泄漏任何后续数据；
 - 编译 frpc/frps 与 pqc-keygen；
 - `python3 pq-frp/smoke.py`：使用真实 frps/frpc 进程、mTLS 证书、ML-DSA 身份，验证 TCPMux 开/关两种模式下的双向代理数据、多客户端信任、frps 重启后 frpc 自动重连、未固定客户端身份被拒绝（断言服务端日志），以及示例配置的解析与启动校验；
-- 交叉编译 Linux/Windows/macOS/FreeBSD 的 amd64/arm64 产物并上传 Artifact。
+- 交叉编译 Linux/Windows/macOS/FreeBSD 的 amd64/arm64 产物并上传 Artifact；
+- push `v*` 标签时将全部产物发布到 GitHub Releases（公开直链）。
 
 ## 9. 安全边界（必须阅读）
 

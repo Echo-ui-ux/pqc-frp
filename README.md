@@ -69,7 +69,23 @@ PQC-FRP 的应对方式：
 uname -m   # x86_64 对应 amd64，aarch64 对应 arm64
 ```
 
-从 GitHub Actions 下载（需要已登录 `gh`）：
+**方式一（推荐）：从 GitHub Releases 下载，免登录公开直链。**
+
+以 v0.72.0-pqc.1 版本、amd64 架构为例（arm64 把 `amd64` 换成 `arm64`）：
+
+```bash
+wget https://github.com/Echo-ui-ux/pqc-frp/releases/download/v0.72.0-pqc.1/pqc-frp-v0.72.0-pqc.1-linux-amd64.zip
+unzip pqc-frp-v0.72.0-pqc.1-linux-amd64.zip -d ./pqc-frp-bin
+cd ./pqc-frp-bin
+sha256sum -c SHA256SUMS
+chmod +x frps frpc pqc-keygen
+./frps -v   # 应输出 0.72.0-pqc.1
+./frpc -v
+```
+
+所有版本和平台见 [Releases 页面](https://github.com/Echo-ui-ux/pqc-frp/releases)。整包校验和文件为 `pqc-frp-<版本>-checksums.txt`（对 zip 文件本身）。
+
+**方式二：从 GitHub Actions 下载（需要已登录 `gh`，适合取未发版的最新构建）：**
 
 ```bash
 gh run list -R Echo-ui-ux/pqc-frp --workflow pq-build.yml --limit 5
@@ -78,8 +94,7 @@ gh run download RUN_ID -R Echo-ui-ux/pqc-frp -n pqc-frp-linux-amd64 -D ./pqc-frp
 cd ./pqc-frp-bin
 sha256sum -c SHA256SUMS
 chmod +x frps frpc pqc-keygen
-./frps -v   # 应输出 0.72.0-pqc.1
-./frpc -v
+./frps -v
 ```
 
 每个产物包含 `frpc`、`frps`、`pqc-keygen`、示例配置、README、LICENSE 和 `SHA256SUMS`。
@@ -497,6 +512,7 @@ transport.pq.trustedPeerKeys = ["..."]
   - 运行 `pq-frp/smoke.py`
   - 交叉编译 Linux/Windows/macOS/FreeBSD 的 amd64/arm64，共 8 个产物
   - 上传 Artifact，内含二进制、示例配置、文档、LICENSE 和 `SHA256SUMS`
+  - push `v*` 标签时额外执行 `release` job：将 8 个平台产物打包为 zip 连同整包校验和发布到 GitHub Releases，提供免登录公开直链
 - 新增单元测试：
   - `pq_strict_test.go`：策略校验、真实 TLS 混合握手、拒绝纯 X25519、拒绝 TLS 1.2
   - `pq_identity_test.go`：ML-DSA 双向握手、未固定公钥拒绝、非 TLS 拒绝、错误密钥文件拒绝

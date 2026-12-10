@@ -3,6 +3,7 @@ name: PQC-FRP build
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -25,7 +26,7 @@ jobs:
       - name: Check formatting
         run: |
           set -eu
-          files="client/connector.go server/service.go pkg/transport/pq_strict.go pkg/transport/pq_identity.go pkg/transport/pq_strict_test.go pkg/transport/pq_identity_test.go pkg/config/v1/common.go pkg/config/v1/client.go pkg/config/v1/server.go pkg/config/v1/validation/client.go pkg/config/v1/validation/server.go cmd/pqc-keygen/main.go"
+          files="client/connector.go server/service.go pkg/transport/pq_strict.go pkg/transport/pq_identity.go pkg/transport/pq_strict_test.go pkg/transport/pq_identity_test.go pkg/transport/pq_replay_test.go pkg/config/v1/common.go pkg/config/v1/client.go pkg/config/v1/server.go pkg/config/v1/validation/client.go pkg/config/v1/validation/server.go cmd/pqc-keygen/main.go"
           unformatted="$(gofmt -l $files)"
           if [ -n "$unformatted" ]; then
             echo "unformatted files: $unformatted"
@@ -82,3 +83,36 @@ jobs:
           name: pqc-frp-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [test, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+      - name: Bundle per-platform archives
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME}"
+          mkdir -p assets
+          for dir in release/pqc-frp-*; do
+            platform="$(basename "$dir" | sed 's/^pqc-frp-//')"
+            (cd "$dir" && zip -qr "../assets/pqc-frp-${tag}-${platform}.zip" .)
+          done
+          (cd assets && sha256sum pqc-frp-"${tag}"-*.zip > "pqc-frp-${tag}-checksums.txt")
+      - name: Create release and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME}"
+          gh release create "$tag" assets/pqc-frp-"${tag}"-*.zip "assets/pqc-frp-${tag}-checksums.txt" \
+            --title "PQC-FRP ${tag}" \
+            --generate-notes
