@@ -100,12 +100,13 @@ jobs:
         run: |
           set -eu
           tag="${GITHUB_REF_NAME}"
-          mkdir -p assets
+          outdir="${GITHUB_WORKSPACE}/assets"
+          mkdir -p "$outdir"
           for dir in release/pqc-frp-*; do
             platform="$(basename "$dir" | sed 's/^pqc-frp-//')"
-            (cd "$dir" && zip -qr "../assets/pqc-frp-${tag}-${platform}.zip" .)
+            (cd "$dir" && zip -qr "$outdir/pqc-frp-${tag}-${platform}.zip" .)
           done
-          (cd assets && sha256sum pqc-frp-"${tag}"-*.zip > "pqc-frp-${tag}-checksums.txt")
+          (cd "$outdir" && sha256sum pqc-frp-"${tag}"-*.zip > "pqc-frp-${tag}-checksums.txt")
       - name: Create release and upload assets
         env:
           GH_TOKEN: ${{ github.token }}
