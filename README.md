@@ -248,6 +248,26 @@ remotePort = 18080
 - `trustedPeerKeys` 填**对方**的公钥文件，不要填自己的。
 - 配置中的相对路径按进程工作目录解析，systemd 必须设置 `WorkingDirectory=/opt/pqc-frp`。
 
+多个代理：在配置文件里写多个 `[[proxies]]` 块即可。每个代理的 `name` 必须唯一，`remotePort` 在同一 frps 上不能与其他 TCP 代理冲突。例如同时暴露 SSH 和一个 Web 服务：
+
+```toml
+[[proxies]]
+name = "ssh"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 22
+remotePort = 6022
+
+[[proxies]]
+name = "web"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 8080
+remotePort = 18080
+```
+
+代理端口默认只绑定在 frps 的 `proxyBindAddr`（示例为 `127.0.0.1`），要公网访问需自行调整并放行防火墙。
+
 ### 2.6 systemd 启动与开机自启
 
 两台机器都创建运行用户并设置权限：
@@ -257,6 +277,18 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin frp
 sudo chown -R frp:frp /opt/pqc-frp
 sudo chmod 600 /opt/pqc-frp/*.key /opt/pqc-frp/*.pqkey /opt/pqc-frp/*.toml
 ```
+
+写好配置后、启动服务前，先用内置的 `verify` 子命令校验两端配置（配置文件权限已收紧为 600，需以 `frp` 用户执行）：
+
+```bash
+# A（frps），期望输出：frps: the configuration file ... syntax is ok
+sudo -u frp /opt/pqc-frp/frps verify -c /opt/pqc-frp/frps.toml
+
+# B（frpc），期望输出：frpc: the configuration file ... syntax is ok
+sudo -u frp /opt/pqc-frp/frpc verify -c /opt/pqc-frp/frpc.toml
+```
+
+`verify` 会执行与启动时完全相同的配置加载和 PQC 校验规则（缺失 `transport.pq.*`、未强制 TLS、误开 KCP/QUIC 等都会在这里报出来），通过后再继续下面的 systemd 步骤。
 
 A 创建 `/etc/systemd/system/pqc-frp-server.service`：
 
