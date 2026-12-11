@@ -12,7 +12,7 @@ func TestProxyCloneDeepCopy(t *testing.T) {
 	enabled := true
 	pluginHTTP2 := true
 	cfg := &HTTPProxyConfig{
-		ProxyBaseConfig: ProxyBaseConfig{
+		ProxyBaseConfig{
 			Name:        "p1",
 			Type:        "http",
 			Enabled:     &enabled,
@@ -24,7 +24,7 @@ func TestProxyCloneDeepCopy(t *testing.T) {
 					{Name: "X-Test", Value: "v1"},
 				},
 			},
-			ProxyBackend: ProxyBackend{
+			ProxyBackend{
 				Plugin: TypedClientPluginOptions{
 					Type: PluginHTTPS2HTTP,
 					ClientPluginOptions: &HTTPS2HTTPPluginOptions{
@@ -35,7 +35,7 @@ func TestProxyCloneDeepCopy(t *testing.T) {
 				},
 			},
 		},
-		DomainConfig: DomainConfig{
+		DomainConfig{
 			CustomDomains: []string{"a.example.com"},
 			SubDomain:     "a",
 		},
@@ -77,7 +77,7 @@ func TestVisitorCloneDeepCopy(t *testing.T) {
 
 	enabled := true
 	cfg := &XTCPVisitorConfig{
-		VisitorBaseConfig: VisitorBaseConfig{
+		VisitorBaseConfig{
 			Name:       "v1",
 			Type:       "xtcp",
 			Enabled:    &enabled,

@@ -283,7 +283,7 @@ func newV2ProxyTestBaseConfig(t *testing.T, proxyType string) v1.ProxyBaseConfig
 			Type: "http",
 			Path: "secret-health-path",
 		},
-		ProxyBackend: v1.ProxyBackend{
+		v1.ProxyBackend{
 			LocalIP:   "secret-local-host",
 			LocalPort: 8080,
 			Plugin: v1.TypedClientPluginOptions{

@@ -150,7 +150,7 @@ func TestUpdateConfigSourceKeepsReloadCommonOnReloadFailure(t *testing.T) {
 	}
 
 	validProxy := &v1.TCPProxyConfig{
-		ProxyBaseConfig: v1.ProxyBaseConfig{
+		v1.ProxyBaseConfig{
 			Name: "p1",
 			Type: "tcp",
 		},
@@ -178,13 +178,13 @@ func TestReloadConfigFromSourcesDoesNotMutateStoreConfigs(t *testing.T) {
 	}
 
 	proxyCfg := &v1.TCPProxyConfig{
-		ProxyBaseConfig: v1.ProxyBaseConfig{
+		v1.ProxyBaseConfig{
 			Name: "store-proxy",
 			Type: "tcp",
 		},
 	}
 	visitorCfg := &v1.STCPVisitorConfig{
-		VisitorBaseConfig: v1.VisitorBaseConfig{
+		v1.VisitorBaseConfig{
 			Name: "store-visitor",
 			Type: "stcp",
 		},

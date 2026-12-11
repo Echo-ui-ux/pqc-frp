@@ -16,10 +16,10 @@ import (
 
 func newTestRawTCPProxyConfig(name string) *v1.TCPProxyConfig {
 	return &v1.TCPProxyConfig{
-		ProxyBaseConfig: v1.ProxyBaseConfig{
+		v1.ProxyBaseConfig{
 			Name: name,
 			Type: "tcp",
-			ProxyBackend: v1.ProxyBackend{
+			v1.ProxyBackend{
 				LocalPort: 10080,
 			},
 		},
@@ -28,10 +28,10 @@ func newTestRawTCPProxyConfig(name string) *v1.TCPProxyConfig {
 
 func newTestVirtualNetProxyConfig(name string) *v1.STCPProxyConfig {
 	return &v1.STCPProxyConfig{
-		ProxyBaseConfig: v1.ProxyBaseConfig{
+		v1.ProxyBaseConfig{
 			Name: name,
 			Type: "stcp",
-			ProxyBackend: v1.ProxyBackend{
+			v1.ProxyBackend{
 				Plugin: v1.TypedClientPluginOptions{
 					Type:                v1.PluginVirtualNet,
 					ClientPluginOptions: &v1.VirtualNetPluginOptions{Type: v1.PluginVirtualNet},
@@ -43,7 +43,7 @@ func newTestVirtualNetProxyConfig(name string) *v1.STCPProxyConfig {
 
 func newTestVirtualNetVisitorConfig(name string) *v1.STCPVisitorConfig {
 	return &v1.STCPVisitorConfig{
-		VisitorBaseConfig: v1.VisitorBaseConfig{
+		v1.VisitorBaseConfig{
 			Name:       name,
 			Type:       "stcp",
 			ServerName: "vnet-server",

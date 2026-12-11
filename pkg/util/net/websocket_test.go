@@ -23,11 +23,11 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/websocket"
-	"testing/synctest"
 )
 
 type closeStubListener struct {

@@ -26,10 +26,10 @@ import (
 
 func TestGetConfFromConfigurerKeepsPluginFields(t *testing.T) {
 	cfg := &v1.TCPProxyConfig{
-		ProxyBaseConfig: v1.ProxyBaseConfig{
+		v1.ProxyBaseConfig{
 			Name: "test-proxy",
 			Type: string(v1.ProxyTypeTCP),
-			ProxyBackend: v1.ProxyBackend{
+			v1.ProxyBackend{
 				Plugin: v1.TypedClientPluginOptions{
 					Type: v1.PluginHTTPProxy,
 					ClientPluginOptions: &v1.HTTPProxyPluginOptions{

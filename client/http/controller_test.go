@@ -176,10 +176,10 @@ func (m *fakeConfigManager) GracefulClose(d time.Duration) {
 
 func newRawTCPProxyConfig(name string) *v1.TCPProxyConfig {
 	return &v1.TCPProxyConfig{
-		ProxyBaseConfig: v1.ProxyBaseConfig{
+		v1.ProxyBaseConfig{
 			Name: name,
 			Type: "tcp",
-			ProxyBackend: v1.ProxyBackend{
+			v1.ProxyBackend{
 				LocalPort: 10080,
 			},
 		},
@@ -581,10 +581,10 @@ func TestGetProxyConfigFromManager(t *testing.T) {
 			getProxyConfigFn: func(name string) (v1.ProxyConfigurer, bool) {
 				if name == "ssh" {
 					cfg := &v1.TCPProxyConfig{
-						ProxyBaseConfig: v1.ProxyBaseConfig{
+						v1.ProxyBaseConfig{
 							Name: "ssh",
 							Type: "tcp",
-							ProxyBackend: v1.ProxyBackend{
+							v1.ProxyBackend{
 								LocalPort: 22,
 							},
 						},
@@ -639,7 +639,7 @@ func TestGetVisitorConfigFromManager(t *testing.T) {
 			getVisitorConfigFn: func(name string) (v1.VisitorConfigurer, bool) {
 				if name == "my-stcp" {
 					cfg := &v1.STCPVisitorConfig{
-						VisitorBaseConfig: v1.VisitorBaseConfig{
+						v1.VisitorBaseConfig{
 							Name:       "my-stcp",
 							Type:       "stcp",
 							ServerName: "server1",

@@ -23,11 +23,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	kcp "github.com/xtaci/kcp-go/v5"
-	"testing/synctest"
 )
 
 func kcpGoroutineDump(t *testing.T) string {
