@@ -20,10 +20,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"crypto/hkdf"
 	"sync/atomic"
 	"time"
 
-	"crypto/hkdf"
 	libcrypto "github.com/fatedier/golib/crypto"
 	quic "github.com/quic-go/quic-go"
 

@@ -36,26 +36,22 @@ jobs:
           go-version: '1.27'
           check-latest: true
 
-      - name: Install formatters
+      - name: Install golangci-lint
         run: |
           set -eu
-          go install mvdan.cc/gofumpt@v0.7.0
-          go install github.com/daixiang0/gci@v0.13.5
+          # Use golangci-lint's own fmt command so the formatter versions and
+          # .golangci.yml settings are identical to the lint check. Running
+          # standalone gofumpt/gci separately caused a version mismatch: the
+          # standalone gci grouped crypto/mldsa and testing/synctest as
+          # third-party while golangci-lint's bundled gci groups them as
+          # standard library, so the bot kept reverting correct imports.
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Format
         run: |
           set -eu
-          # gofumpt: stricter gofmt, matching the gofumpt linter.
-          files="$(git ls-files '*.go')"
-          gofumpt -w $files
-          # gci: import grouping matching .golangci.yml sections
-          # (standard, default, prefix(github.com/fatedier/frp/)).
-          gci write \
-            --section standard \
-            --section default \
-            --section 'prefix(github.com/fatedier/frp/)' \
-            $files
+          golangci-lint fmt
 
       - name: Report diff
         run: |
