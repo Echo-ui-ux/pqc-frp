@@ -16,7 +16,6 @@ package net
 
 import (
 	"context"
-	"crypto/hkdf"
 	"crypto/sha256"
 	"errors"
 	"io"
@@ -24,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"crypto/hkdf"
 	libcrypto "github.com/fatedier/golib/crypto"
 	quic "github.com/quic-go/quic-go"
 

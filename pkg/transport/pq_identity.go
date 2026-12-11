@@ -17,7 +17,6 @@ package transport
 import (
 	"bytes"
 	"context"
-	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -30,6 +29,8 @@ import (
 	"net"
 	"os"
 	"time"
+
+	"crypto/mldsa"
 )
 
 // The ML-DSA identity layer runs inside the already established TLS 1.3

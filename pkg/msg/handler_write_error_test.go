@@ -21,10 +21,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	libcrypto "github.com/fatedier/golib/crypto"
+	"testing/synctest"
 )
 
 var (
