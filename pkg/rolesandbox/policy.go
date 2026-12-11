@@ -41,10 +41,8 @@ func validate(p Policy, role string) error {
 	default:
 		return errors.New("unknown sandbox role")
 	}
-	for _, port := range slices.Concat(p.BindTCP, p.DialTCP) {
-		if port == 0 {
-			return errors.New("ephemeral port grants are not permitted")
-		}
+	if slices.Contains(slices.Concat(p.BindTCP, p.DialTCP), 0) {
+		return errors.New("ephemeral port grants are not permitted")
 	}
 	for _, path := range slices.Concat(p.ReadFiles, p.ListenIPC, p.DialIPC) {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) == path {
