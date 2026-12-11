@@ -30,5 +30,10 @@ jobs:
     - name: golangci-lint
       uses: golangci/golangci-lint-action@v9
       with:
-        # Optional: version of golangci-lint to use in form of v1.2 or v1.2.3 or `latest` to use the latest version
-        version: v2.12.2
+        # A prebuilt linter built with an older Go refuses to run against a
+        # module that targets a newer Go ("Go language version used to build
+        # golangci-lint is lower than the targeted Go version"). install-mode
+        # goinstall builds the linter with the toolchain set up above, which
+        # keeps the two versions aligned automatically.
+        version: v2.16.0
+        install-mode: goinstall
