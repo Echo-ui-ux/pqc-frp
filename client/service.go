@@ -280,7 +280,9 @@ func (svr *Service) Run(ctx context.Context) error {
 		}
 		go func() {
 			log.Infof("virtual network controller start...")
-			if err := vnetController.Run(); err != nil && !errors.Is(err, net.ErrClosed) {
+			// The tun device reports net.ErrClosed on shutdown; staticcheck cannot
+			// see through that type, so the comparison looks constant to it.
+			if err := vnetController.Run(); err != nil && !errors.Is(err, net.ErrClosed) { //nolint:staticcheck // SA4023
 				log.Warnf("virtual network controller exit with error: %v", err)
 			}
 		}()

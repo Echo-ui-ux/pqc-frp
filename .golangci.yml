@@ -88,7 +88,13 @@ linters:
     - linters:
       - unparam
       path: ^pkg/transport/pq_identity\.go$
-      text: "is never used|always receives" 
+      text: "is never used|always receives"
+    # Test helper that takes a host parameter so it stays usable for other
+    # vhosts; only one call site passes a literal today.
+    - linters:
+      - unparam
+      path: ^test/e2e/v1/features/group\.go$
+      text: "always receives" 
     - linters:
       - staticcheck
       path: ^pkg/util/net/kcp\.go$
