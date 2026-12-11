@@ -16,11 +16,11 @@ package net
 
 import (
 	"context"
+	"crypto/hkdf"
 	"crypto/sha256"
 	"errors"
 	"io"
 	"net"
-	"crypto/hkdf"
 	"sync/atomic"
 	"time"
 
