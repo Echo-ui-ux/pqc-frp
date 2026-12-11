@@ -27,17 +27,25 @@ jobs:
         run: |
           set -eu
           files="client/connector.go server/service.go pkg/transport/pq_strict.go pkg/transport/pq_identity.go pkg/transport/pq_strict_test.go pkg/transport/pq_identity_test.go pkg/transport/pq_replay_test.go pkg/config/v1/common.go pkg/config/v1/client.go pkg/config/v1/server.go pkg/config/v1/validation/client.go pkg/config/v1/validation/server.go cmd/pqc-keygen/main.go"
-          unformatted="$(gofmt -l $files)"
+          # Sandbox-first additions: check every Go file under the new trees.
+          extra="$(find pkg/privsep pkg/rolesandbox cmd/pqc-privsep cmd/pqc-appcontainer-probe -name '*.go' -print 2>/dev/null || true)"
+          unformatted="$(gofmt -l $files $extra)"
           if [ -n "$unformatted" ]; then
             echo "unformatted files: $unformatted"
             exit 1
           fi
       - name: Vet the PQC transport package
         run: go vet -tags noweb ./pkg/transport
+      - name: Vet the sandbox-first packages
+        run: go vet -tags noweb ./pkg/privsep ./pkg/rolesandbox ./cmd/pqc-privsep/...
       - name: Unit tests (real TLS hybrid handshake and ML-DSA identity)
         run: go test -tags noweb -count=1 -v ./pkg/transport
+      - name: Unit tests (privilege separation, role sandbox, signer)
+        run: go test -tags noweb -count=1 ./pkg/privsep ./pkg/rolesandbox ./cmd/pqc-privsep/...
       - name: Compile client and server packages
         run: go test -tags noweb -run '^$' ./client/... ./server/...
+      - name: Compile every package including sandbox commands
+        run: go build -tags noweb ./...
       - name: Build binaries
         run: |
           set -eu
@@ -45,6 +53,9 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -tags frpc,noweb -o bin/frpc ./cmd/frpc
           CGO_ENABLED=0 go build -trimpath -tags frps,noweb -o bin/frps ./cmd/frps
           CGO_ENABLED=0 go build -trimpath -o bin/pqc-keygen ./cmd/pqc-keygen
+          # Sandbox-first commands: built on Linux only, they use Linux
+          # namespaces/seccomp and non-Linux builds fall back to stubs.
+          go build -trimpath -o bin/pqc-privsep ./cmd/pqc-privsep
       - name: End-to-end smoke test
         run: python3 pq-frp/smoke.py
 

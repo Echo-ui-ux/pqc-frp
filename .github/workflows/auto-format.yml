@@ -1,0 +1,77 @@
+name: Auto format
+
+# Applies gofumpt and gci with the same settings as .golangci.yml and commits
+# the result back. Run it from the Actions tab (or by pushing a commit that
+# touches a Go file on a branch listed in the matrix below) instead of
+# installing the formatters locally.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'feature/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-format-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    name: gofumpt + gci
+    runs-on: ubuntu-latest
+    # Never rewrite history on the default branch.
+    if: github.ref != 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+          # Use a token that can push back to the repository.
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          check-latest: true
+
+      - name: Install golangci-lint
+        run: |
+          set -eu
+          # Use golangci-lint's own fmt command so the formatter versions and
+          # .golangci.yml settings are identical to the lint check. Running
+          # standalone gofumpt/gci separately caused a version mismatch: the
+          # standalone gci grouped crypto/mldsa and testing/synctest as
+          # third-party while golangci-lint's bundled gci groups them as
+          # standard library, so the bot kept reverting correct imports.
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Format
+        run: |
+          set -eu
+          golangci-lint fmt
+
+      - name: Report diff
+        run: |
+          set -eu
+          if git diff --quiet; then
+            echo "already formatted"
+          else
+            echo "files changed:"
+            git diff --stat
+          fi
+
+      - name: Commit and push
+        run: |
+          set -eu
+          if git diff --quiet; then
+            echo "Nothing to commit."
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "style: gofumpt 与 gci 自动格式化（Auto format 工作流）"
+          git push

@@ -81,6 +81,27 @@ linters:
     - linters:
       - unparam
       text: is always false
+    # The identity handshake helpers keep a uniform signature across the
+    # client/server and frame-read/write pairs: the magic and the resulting
+    # connection are part of that contract even where a single call site does
+    # not read them. Flattening them would make the pairs asymmetric.
+    - linters:
+      - unparam
+      path: ^pkg/transport/pq_identity\.go$
+      text: "is never used|always receives"
+    # Types that embed more than one struct (HTTPProxyConfig, HTTPSProxyConfig,
+    # TCPMuxProxyConfig) must keep the embedded field name in keyed literals:
+    # Go only allows eliding it when there is exactly one embedded field.
+    # modernize flags those anyway, so embedlit is off globally.
+    - linters:
+      - modernize
+      text: "embedlit"
+    # Test helper that takes a host parameter so it stays usable for other
+    # vhosts; only one call site passes a literal today.
+    - linters:
+      - unparam
+      path: ^test/e2e/v1/features/group\.go$
+      text: "always receives" 
     - linters:
       - staticcheck
       path: ^pkg/util/net/kcp\.go$

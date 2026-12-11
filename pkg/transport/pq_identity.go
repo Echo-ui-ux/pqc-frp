@@ -85,6 +85,7 @@ var (
 // that are allowed as the peer.
 type PQIdentity struct {
 	privateKey  *mldsa.PrivateKey
+	remoteSign  PQProofSignFunc
 	publicKey   []byte
 	trusted     map[string]struct{}
 	fingerprint string
@@ -121,6 +122,172 @@ func LoadPQIdentity(keyFile string, trustedPeerKeys []string) (*PQIdentity, erro
 	}
 	return id, nil
 }
+
+// NewPQRemoteIdentity uses a dedicated signer while retaining the existing
+// PQFRPID1 wire format, peer pins and TLS channel binding.
+func NewPQRemoteIdentity(publicFile string, peers []string, sign PQProofSignFunc) (*PQIdentity, error) {
+	if sign == nil || len(peers) == 0 {
+		return nil, fmt.Errorf("remote signer and trusted peers required")
+	}
+	keys, err := loadPQPublicKeys(publicFile)
+	if err != nil {
+		return nil, err
+	}
+	if len(keys) != 1 {
+		return nil, fmt.Errorf("exactly one local public key required")
+	}
+	id := &PQIdentity{publicKey: keys[0], fingerprint: pqFingerprint(keys[0]), trusted: make(map[string]struct{}), remoteSign: sign}
+	for _, file := range peers {
+		keys, err := loadPQPublicKeys(file)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range keys {
+			id.trusted[string(key)] = struct{}{}
+		}
+	}
+	return id, nil
+}
+
+// PQProofRole identifies the only permitted operation on a local signer.
+type PQProofRole string
+
+const (
+	PQProofClient   PQProofRole = "client"
+	PQProofServer   PQProofRole = "server"
+	pqProofIPCMagic             = "PQFRPSG1"
+)
+
+// PQProofRequest contains the inputs to an existing PQFRPID1 proof, not an
+// arbitrary digest. The signer supplies its own public key, recalculates the
+// digest, checks the peer pin, and (in the client role) verifies ServerSignature.
+// The TLS worker is still trusted to supply the exporter from its connection.
+type PQProofRequest struct {
+	Role                                     PQProofRole
+	ChannelBinding, ClientNonce, ServerNonce []byte
+	PeerPublicKey, ServerSignature           []byte
+}
+
+type PQProofSignFunc func(context.Context, PQProofRequest) ([]byte, error)
+
+func (r PQProofRequest) check() error {
+	if len(r.ChannelBinding) != pqChannelBindingLength ||
+		len(r.ClientNonce) != pqNonceSize || len(r.ServerNonce) != pqNonceSize ||
+		len(r.PeerPublicKey) != pqPublicKeySize {
+		return fmt.Errorf("invalid signer transcript shape")
+	}
+	switch r.Role {
+	case PQProofClient:
+		if len(r.ServerSignature) == pqSignatureSize {
+			return nil
+		}
+	case PQProofServer:
+		if len(r.ServerSignature) == 0 {
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid signer proof role or signature length")
+}
+
+// WritePQProofRequest writes one fixed-size, versioned request for local IPC.
+// Callers must send EOF after the frame. This is NOT the external wire protocol.
+func WritePQProofRequest(w io.Writer, r PQProofRequest) error {
+	if err := r.check(); err != nil {
+		return err
+	}
+	frameType := pqFrameServerHello
+	if r.Role == PQProofClient {
+		frameType = pqFrameClientProof
+	}
+	buf := bytes.NewBuffer(nil)
+	buf.WriteString(pqProofIPCMagic)
+	buf.WriteByte(frameType)
+	buf.Write(r.ChannelBinding)
+	buf.Write(r.ClientNonce)
+	buf.Write(r.ServerNonce)
+	buf.Write(r.PeerPublicKey)
+	buf.Write(r.ServerSignature)
+	_, err := io.Copy(w, buf)
+	return err
+}
+
+// ReadPQProofRequest accepts only a frame for the configured signer role and
+// never allocates according to an untrusted length.
+func ReadPQProofRequest(r io.Reader, role PQProofRole) (PQProofRequest, error) {
+	expectedType, sigSize := byte(0), 0
+	switch role {
+	case PQProofClient:
+		expectedType, sigSize = pqFrameClientProof, pqSignatureSize
+	case PQProofServer:
+		expectedType = pqFrameServerHello
+	default:
+		return PQProofRequest{}, fmt.Errorf("invalid configured signer role")
+	}
+	hdr := make([]byte, len(pqProofIPCMagic)+1)
+	if _, err := io.ReadFull(r, hdr); err != nil {
+		return PQProofRequest{}, err
+	}
+	if string(hdr[:len(pqProofIPCMagic)]) != pqProofIPCMagic || hdr[len(pqProofIPCMagic)] != expectedType {
+		return PQProofRequest{}, fmt.Errorf("invalid signer IPC version or role")
+	}
+	input := make([]byte, pqChannelBindingLength+2*pqNonceSize+pqPublicKeySize+sigSize)
+	if _, err := io.ReadFull(r, input); err != nil {
+		return PQProofRequest{}, err
+	}
+	var extra [1]byte
+	if n, err := r.Read(extra[:]); n != 0 || err != io.EOF {
+		return PQProofRequest{}, fmt.Errorf("signer IPC expects exactly one request")
+	}
+	i, j, k, l := pqChannelBindingLength, pqChannelBindingLength+pqNonceSize,
+		pqChannelBindingLength+2*pqNonceSize, pqChannelBindingLength+2*pqNonceSize+pqPublicKeySize
+	return PQProofRequest{
+		Role: role, ChannelBinding: input[:i], ClientNonce: input[i:j],
+		ServerNonce: input[j:k], PeerPublicKey: input[k:l], ServerSignature: input[l:],
+	}, nil
+}
+
+// LoadPQProofSigner restricts a dedicated signer to its configured node role
+// and trusted peer keys. On the server, PQFRPID1 sends the server proof before
+// the client proves possession, so the signer can check the pin but cannot
+// verify the client proof at signing time. The TLS worker verifies it later.
+func LoadPQProofSigner(keyFile string, peers []string, role PQProofRole) (PQProofSignFunc, error) {
+	if role != PQProofClient && role != PQProofServer {
+		return nil, fmt.Errorf("signer role must be client or server")
+	}
+	id, err := LoadPQIdentity(keyFile, peers)
+	if err != nil {
+		return nil, err
+	}
+	if id.trustPeer(id.publicKey) {
+		return nil, fmt.Errorf("signer peer pins must not include the local key")
+	}
+	return func(ctx context.Context, r PQProofRequest) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if r.Role != role {
+			return nil, fmt.Errorf("signer request role mismatch")
+		}
+		if err := r.check(); err != nil {
+			return nil, err
+		}
+		if !id.trustPeer(r.PeerPublicKey) {
+			return nil, fmt.Errorf("signer peer key is not trusted")
+		}
+		if role == PQProofServer {
+			digest := pqTranscript(r.ChannelBinding, r.ClientNonce, r.PeerPublicKey, r.ServerNonce, id.publicKey)
+			return id.signDigest(digest[:])
+		}
+		digest := pqTranscript(r.ChannelBinding, r.ClientNonce, id.publicKey, r.ServerNonce, r.PeerPublicKey)
+		if err := pqVerify(r.PeerPublicKey, digest[:], r.ServerSignature); err != nil {
+			return nil, fmt.Errorf("signer server proof not verified")
+		}
+		proof := sha512.Sum512(append(append([]byte{}, digest[:]...), r.ServerSignature...))
+		return id.signDigest(proof[:])
+	}, nil
+}
+
+func PQProofSignatureSize() int { return pqSignatureSize }
 
 // Fingerprint returns the SHA-256 fingerprint of this node's public key.
 func (id *PQIdentity) Fingerprint() string {
@@ -236,12 +403,16 @@ func (id *PQIdentity) trustPeer(publicKey []byte) bool {
 // server's ML-DSA identity. conn must be a completed TLS 1.3 connection using
 // X25519MLKEM768.
 func (id *PQIdentity) ClientHandshake(ctx context.Context, conn net.Conn) (string, error) {
+	release, err := applyPQDeadline(ctx, conn)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+
 	_, binding, err := pqTLSBinding(ctx, conn)
 	if err != nil {
 		return "", err
 	}
-	defer clearPQDeadline(conn)
-	_ = conn.SetDeadline(time.Now().Add(pqHandshakeTimeout))
 
 	nonceC := make([]byte, pqNonceSize)
 	if _, err := io.ReadFull(rand.Reader, nonceC); err != nil {
@@ -274,7 +445,10 @@ func (id *PQIdentity) ClientHandshake(ctx context.Context, conn net.Conn) (strin
 	}
 
 	proof := sha512.Sum512(append(append([]byte{}, transcript[:]...), signatureS...))
-	signatureC, err := id.sign(proof[:])
+	signatureC, err := id.sign(ctx, PQProofRequest{
+		Role: PQProofClient, ChannelBinding: binding, ClientNonce: nonceC,
+		ServerNonce: nonceS, PeerPublicKey: publicKeyS, ServerSignature: signatureS,
+	}, proof[:])
 	if err != nil {
 		return "", err
 	}
@@ -287,12 +461,16 @@ func (id *PQIdentity) ClientHandshake(ctx context.Context, conn net.Conn) (strin
 // ServerHandshake verifies the client's ML-DSA identity and proves the
 // server's own identity to the client.
 func (id *PQIdentity) ServerHandshake(ctx context.Context, conn net.Conn) (string, error) {
+	release, err := applyPQDeadline(ctx, conn)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+
 	_, binding, err := pqTLSBinding(ctx, conn)
 	if err != nil {
 		return "", err
 	}
-	defer clearPQDeadline(conn)
-	_ = conn.SetDeadline(time.Now().Add(pqHandshakeTimeout))
 
 	payload, err := pqReadFrame(conn, pqIdentityMagic, pqFrameClientHello)
 	if err != nil {
@@ -313,7 +491,10 @@ func (id *PQIdentity) ServerHandshake(ctx context.Context, conn net.Conn) (strin
 		return "", fmt.Errorf("generate server nonce: %w", err)
 	}
 	transcript := pqTranscript(binding, nonceC, publicKeyC, nonceS, id.publicKey)
-	signatureS, err := id.sign(transcript[:])
+	signatureS, err := id.sign(ctx, PQProofRequest{
+		Role: PQProofServer, ChannelBinding: binding, ClientNonce: nonceC,
+		ServerNonce: nonceS, PeerPublicKey: publicKeyC,
+	}, transcript[:])
 	if err != nil {
 		return "", err
 	}
@@ -340,8 +521,25 @@ func (id *PQIdentity) ServerHandshake(ctx context.Context, conn net.Conn) (strin
 	return peerFingerprint, nil
 }
 
-func (id *PQIdentity) sign(message []byte) ([]byte, error) {
-	signature, err := id.privateKey.Sign(rand.Reader, message, &mldsa.Options{Context: pqIdentityContext})
+func (id *PQIdentity) sign(ctx context.Context, r PQProofRequest, digest []byte) ([]byte, error) {
+	if id.remoteSign == nil {
+		return id.signDigest(digest)
+	}
+	signature, err := id.remoteSign(ctx, r)
+	if err != nil {
+		return nil, fmt.Errorf("sign ML-DSA identity proof: %w", err)
+	}
+	if len(signature) != pqSignatureSize {
+		return nil, fmt.Errorf("unexpected ML-DSA signature length %d", len(signature))
+	}
+	return signature, nil
+}
+
+func (id *PQIdentity) signDigest(digest []byte) ([]byte, error) {
+	if len(digest) != sha512.Size {
+		return nil, fmt.Errorf("invalid PQ proof digest length")
+	}
+	signature, err := id.privateKey.Sign(rand.Reader, digest, &mldsa.Options{Context: pqIdentityContext})
 	if err != nil {
 		return nil, fmt.Errorf("sign ML-DSA identity proof: %w", err)
 	}
@@ -445,6 +643,29 @@ func pqReadFrame(r io.Reader, magic string, wantType byte) ([]byte, error) {
 	return payload, nil
 }
 
-func clearPQDeadline(conn net.Conn) {
-	_ = conn.SetDeadline(time.Time{})
+// Use one total handshake deadline for both TLS and the identity exchange.
+// Joining a running cancellation callback avoids re-installing a deadline
+// after the connection has been handed off to the data path.
+func applyPQDeadline(ctx context.Context, conn net.Conn) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(pqHandshakeTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
+		return nil, fmt.Errorf("set PQ handshake deadline: %w", err)
+	}
+	fired := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Now())
+		close(fired)
+	})
+	return func() {
+		if !stop() {
+			<-fired
+		}
+		_ = conn.SetDeadline(time.Time{})
+	}, nil
 }

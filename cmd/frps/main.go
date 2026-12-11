@@ -15,12 +15,18 @@
 package main
 
 import (
+	"log"
+
 	_ "github.com/fatedier/frp/pkg/metrics"
+	"github.com/fatedier/frp/pkg/rolesandbox"
 	"github.com/fatedier/frp/pkg/util/system"
 	_ "github.com/fatedier/frp/web/frps"
 )
 
 func main() {
+	if err := rolesandbox.EnterFromEnv("forward-server"); err != nil {
+		log.Fatalf("role sandbox refused startup: %v", err)
+	}
 	system.EnableCompatibilityMode()
 	Execute()
 }

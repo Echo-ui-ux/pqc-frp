@@ -18,7 +18,9 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +33,7 @@ import (
 
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	"github.com/fatedier/frp/pkg/msg"
+	"github.com/fatedier/frp/pkg/privsep"
 	"github.com/fatedier/frp/pkg/proto/wire"
 	"github.com/fatedier/frp/pkg/transport"
 	netpkg "github.com/fatedier/frp/pkg/util/net"
@@ -115,7 +118,14 @@ func (c *defaultConnectorImpl) Open() error {
 	if err := transport.ValidatePQClient(c.cfg.Transport.Protocol, lo.FromPtr(c.cfg.Transport.TLS.Enable)); err != nil {
 		return err
 	}
-	if _, err := c.pq(); err != nil {
+	if os.Getenv("PQC_PRIVSEP_RED") == "" {
+		if _, err := c.pq(); err != nil {
+			return err
+		}
+	} else if c.cfg.Transport.ProxyURL != "" || c.cfg.Transport.ConnectServerLocalIP != "" ||
+		c.cfg.Transport.TLS.CertFile != "" || c.cfg.Transport.TLS.KeyFile != "" || c.cfg.Transport.PQ.KeyFile != "" {
+		return fmt.Errorf("privsep FRP client must not configure tunnel keys or dial overrides")
+	} else if _, err := privsep.TLSForwardPeer(); err != nil {
 		return err
 	}
 
@@ -201,6 +211,32 @@ func (c *defaultConnectorImpl) Connect() (net.Conn, error) {
 }
 
 func (c *defaultConnectorImpl) realConnect() (net.Conn, error) {
+	if path := os.Getenv("PQC_PRIVSEP_RED"); path != "" {
+		uid, err := privsep.TLSForwardPeer()
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(c.ctx, 20*time.Second)
+		defer cancel()
+		conn, err := privsep.Dial(ctx, path, uid)
+		if err != nil {
+			return nil, err
+		}
+		if err = conn.SetReadDeadline(time.Now().Add(17 * time.Second)); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		var ready [1]byte
+		if _, err = io.ReadFull(conn, ready[:]); err != nil || ready[0] != 1 {
+			conn.Close()
+			return nil, fmt.Errorf("isolated TLS connection not ready")
+		}
+		if err = conn.SetReadDeadline(time.Time{}); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		return conn, nil
+	}
 	xl := xlog.FromContextSafe(c.ctx)
 	var tlsConfig *tls.Config
 	var err error

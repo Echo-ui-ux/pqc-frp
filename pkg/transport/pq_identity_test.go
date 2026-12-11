@@ -42,7 +42,7 @@ func newTestIdentity(t *testing.T) testIdentity {
 	if err := os.WriteFile(privatePath, privatePEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(publicPath, publicPEM, 0o644); err != nil {
+	if err := os.WriteFile(publicPath, publicPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fingerprint, err := PQPublicKeyFingerprint(publicPEM)

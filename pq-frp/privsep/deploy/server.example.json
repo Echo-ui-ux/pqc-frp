@@ -1,0 +1,11 @@
+{
+  "mode": "server",
+  "uid_base": 61160,
+  "wire_address": "127.0.0.1",
+  "wire_port": 17000,
+  "wire_peer_cidrs": ["127.0.0.1/32"],
+  "proxy_bind": "127.0.0.1",
+  "proxy_port": 18080,
+  "application_peer_cidrs": ["127.0.0.1/32"],
+  "tcp_mux": true
+}

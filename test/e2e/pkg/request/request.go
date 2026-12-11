@@ -218,7 +218,8 @@ func (r *Request) sendHTTPRequest(method, urlstr string, host string, headers ma
 		DialContext: (&net.Dialer{
 			Timeout:   time.Second,
 			KeepAlive: 30 * time.Second,
-			DualStack: true,
+			// DualStack is deprecated: fast fallback is the default since
+			// Go 1.12, so the field is no longer needed.
 		}).DialContext,
 		MaxIdleConns:          100,
 		IdleConnTimeout:       90 * time.Second,

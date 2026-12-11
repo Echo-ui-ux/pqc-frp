@@ -3,6 +3,7 @@ module github.com/fatedier/frp
 go 1.27.0
 
 require (
+	github.com/Microsoft/go-winio v0.6.2
 	github.com/armon/go-socks5 v0.0.0-20160902184237-e75332964ef5
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/fatedier/golib v0.8.2

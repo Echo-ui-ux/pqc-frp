@@ -184,12 +184,15 @@ func validateTransportConfig(c *v1.ClientTransportConfig) (Warning, error) {
 	if !lo.FromPtr(c.TLS.Enable) {
 		errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.tls.enable to be true"))
 	}
-	if c.PQ.KeyFile == "" {
-		errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.pq.keyFile"))
+	if os.Getenv("PQC_PRIVSEP_RED") == "" {
+		if c.PQ.KeyFile == "" {
+			errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.pq.keyFile"))
+		}
+		if len(c.PQ.TrustedPeerKeys) == 0 {
+			errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.pq.trustedPeerKeys"))
+		}
 	}
-	if len(c.PQ.TrustedPeerKeys) == 0 {
-		errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.pq.trustedPeerKeys"))
-	}
+
 	return warnings, errs
 }
 

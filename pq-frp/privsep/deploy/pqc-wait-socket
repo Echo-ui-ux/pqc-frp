@@ -1,0 +1,15 @@
+#!/bin/sh
+# Do not connect: a connection attempt could create a TLS/signing operation.
+set -eu
+case "$1" in
+    /run/pqc-frp-black/link.sock|/run/pqc-frp-red/link.sock|/run/pqc-frp-sig/link.sock) ;;
+    *) exit 2 ;;
+esac
+i=0
+while [ "$i" -lt 80 ]; do
+    [ ! -S "$1" ] || exit 0
+    i=$((i + 1))
+    sleep 0.1
+done
+echo "PQC IPC not ready: $1" >&2
+exit 1
