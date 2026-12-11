@@ -20,6 +20,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"os"
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
@@ -133,6 +134,11 @@ func (cm *ControlManager) Add(ctl *Control) error {
 			continue
 		}
 
+		if old != nil && ctl.sessionCtx.PeerIdentity != old.ctl.sessionCtx.PeerIdentity {
+			cm.mu.Unlock()
+			old.runMu.Unlock()
+			return fmt.Errorf("control session peer identity mismatch")
+		}
 		id := ControlID(nextControlID.Add(1))
 		if err := ctl.admit(cm, id); err != nil {
 			cm.mu.Unlock()
@@ -377,6 +383,7 @@ type SessionContext struct {
 	// negotiated wire protocol for this client session
 	WireProtocol   string
 	UDPPacketCodec string
+	PeerIdentity   string // verified ML-DSA identity supplied by the accepted transport
 }
 
 type controlState uint8
@@ -824,6 +831,9 @@ func (ctl *Control) handleCloseProxy(m msg.Message) {
 }
 
 func (ctl *Control) RegisterProxy(pxyMsg *msg.NewProxy) (remoteAddr string, err error) {
+	if os.Getenv("PQC_PRIVSEP_RED") != "" && pxyMsg.ProxyType != "tcp" {
+		return "", fmt.Errorf("privsep prototype supports only tcp proxies")
+	}
 	var pxyConf v1.ProxyConfigurer
 	// Load configures from NewProxy message and validate.
 	pxyConf, err = config.NewProxyConfigurerFromMsg(pxyMsg, ctl.sessionCtx.ServerCfg)

@@ -42,6 +42,7 @@ import (
 	"github.com/fatedier/frp/pkg/msg"
 	"github.com/fatedier/frp/pkg/nathole"
 	plugin "github.com/fatedier/frp/pkg/plugin/server"
+	"github.com/fatedier/frp/pkg/privsep"
 	"github.com/fatedier/frp/pkg/proto/wire"
 	"github.com/fatedier/frp/pkg/ssh"
 	"github.com/fatedier/frp/pkg/transport"
@@ -132,7 +133,9 @@ type Service struct {
 	// Auth runtime and encryption materials
 	auth *auth.ServerAuth
 
-	tlsConfig *tls.Config
+	tlsConfig   *tls.Config
+	isolated    bool
+	isolatedUID privsep.Peer
 
 	pqIdentity *transport.PQIdentity
 
@@ -154,21 +157,39 @@ func NewService(cfg *v1.ServerConfig) (*Service, error) {
 		return nil, fmt.Errorf("PQC-FRP disables KCP, QUIC and SSH tunnel gateway listeners")
 	}
 
-	tlsConfig, err := transport.NewServerTLSConfig(
-		cfg.Transport.TLS.CertFile,
-		cfg.Transport.TLS.KeyFile,
-		cfg.Transport.TLS.TrustedCaFile)
-	if err != nil {
-		return nil, err
-	}
-	if err := transport.RequirePQServer(tlsConfig, cfg.Transport.TLS.Force); err != nil {
-		return nil, err
-	}
-	pqIdentity, err := transport.LoadPQIdentity(cfg.Transport.PQ.KeyFile, cfg.Transport.PQ.TrustedPeerKeys)
-	if err != nil {
-		return nil, err
-	}
+	var tlsConfig *tls.Config
+	var pqIdentity *transport.PQIdentity
+	var err error
+	var isolatedUID privsep.Peer
+	isolatedPath := os.Getenv("PQC_PRIVSEP_RED")
+	if isolatedPath != "" {
+		if !cfg.Transport.TLS.Force || cfg.Transport.TLS.CertFile != "" || cfg.Transport.TLS.KeyFile != "" ||
+			cfg.Transport.PQ.KeyFile != "" || cfg.VhostHTTPPort != 0 || cfg.VhostHTTPSPort != 0 ||
+			cfg.TCPMuxHTTPConnectPort != 0 || cfg.WebServer.Port != 0 || cfg.MetricsServer.Port != 0 ||
+			len(cfg.HTTPPlugins) != 0 {
+			return nil, fmt.Errorf("privsep frps needs TLS force and no tunnel keys, vhosts, dashboards or HTTP plugins")
+		}
+		isolatedUID, err = privsep.TLSForwardPeer()
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		tlsConfig, err = transport.NewServerTLSConfig(
+			cfg.Transport.TLS.CertFile,
+			cfg.Transport.TLS.KeyFile,
+			cfg.Transport.TLS.TrustedCaFile)
+		if err != nil {
+			return nil, err
+		}
+		if err := transport.RequirePQServer(tlsConfig, cfg.Transport.TLS.Force); err != nil {
+			return nil, err
+		}
+		pqIdentity, err = transport.LoadPQIdentity(cfg.Transport.PQ.KeyFile, cfg.Transport.PQ.TrustedPeerKeys)
+		if err != nil {
+			return nil, err
+		}
 
+	}
 	authRuntime, err := auth.BuildServerAuth(&cfg.Auth)
 	if err != nil {
 		return nil, err
@@ -188,6 +209,8 @@ func NewService(cfg *v1.ServerConfig) (*Service, error) {
 		auth:              authRuntime,
 		tlsConfig:         tlsConfig,
 		pqIdentity:        pqIdentity,
+		isolated:          isolatedPath != "",
+		isolatedUID:       isolatedUID,
 		cfg:               cfg,
 		ctx:               context.Background(),
 	}
@@ -239,20 +262,29 @@ func NewService(cfg *v1.ServerConfig) (*Service, error) {
 
 	// Listen for accepting connections from client.
 	address := net.JoinHostPort(cfg.BindAddr, strconv.Itoa(cfg.BindPort))
-	ln, err := net.Listen("tcp", address)
+	var ln net.Listener
+	if svr.isolated {
+		ln, err = privsep.Listen(isolatedPath, isolatedUID)
+	} else {
+		ln, err = net.Listen("tcp", address)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("create server listener error, %v", err)
 	}
 
-	svr.muxer = mux.NewMux(ln)
-	svr.muxer.SetKeepAlive(time.Duration(cfg.Transport.TCPKeepAlive) * time.Second)
-	go func() {
-		_ = svr.muxer.Serve()
-	}()
-	ln = svr.muxer.DefaultListener()
+	if !svr.isolated {
+		svr.muxer = mux.NewMux(ln)
+		svr.muxer.SetKeepAlive(time.Duration(cfg.Transport.TCPKeepAlive) * time.Second)
+		go func() {
+			_ = svr.muxer.Serve()
+		}()
+		ln = svr.muxer.DefaultListener()
+	} else {
+		address = isolatedPath
+	}
 
 	svr.listener = ln
-	log.Infof("frps tcp listen on %s", address)
+	log.Infof("frps control listen on %s", address)
 
 	// Listen for accepting connections from client using kcp protocol.
 	if cfg.KCPBindPort > 0 {
@@ -289,11 +321,13 @@ func NewService(cfg *v1.ServerConfig) (*Service, error) {
 	}
 
 	// Listen for accepting connections from client using websocket protocol.
-	websocketPrefix := []byte("GET " + netpkg.FrpWebsocketPath)
-	websocketLn := svr.muxer.Listen(0, uint32(len(websocketPrefix)), func(data []byte) bool {
-		return bytes.Equal(data, websocketPrefix)
-	})
-	svr.websocketListener = netpkg.NewWebsocketListener(websocketLn)
+	if !svr.isolated {
+		websocketPrefix := []byte("GET " + netpkg.FrpWebsocketPath)
+		websocketLn := svr.muxer.Listen(0, uint32(len(websocketPrefix)), func(data []byte) bool {
+			return bytes.Equal(data, websocketPrefix)
+		})
+		svr.websocketListener = netpkg.NewWebsocketListener(websocketLn)
+	}
 
 	// Create http vhost muxer.
 	if cfg.VhostHTTPPort > 0 {
@@ -353,11 +387,13 @@ func NewService(cfg *v1.ServerConfig) (*Service, error) {
 	}
 
 	// frp tls listener
-	svr.tlsListener = svr.muxer.Listen(2, 1, func(data []byte) bool {
-		// tls first byte can be 0x16 only when vhost https port is not same with bind port
-		return int(data[0]) == netpkg.FRPTLSHeadByte || int(data[0]) == 0x16
-	})
+	if !svr.isolated {
+		svr.tlsListener = svr.muxer.Listen(2, 1, func(data []byte) bool {
+			// tls first byte can be 0x16 only when vhost https port is not same with bind port
+			return int(data[0]) == netpkg.FRPTLSHeadByte || int(data[0]) == 0x16
+		})
 
+	}
 	// Create nat hole controller.
 	nc, err := nathole.NewController(time.Duration(cfg.NatHoleAnalysisDataReserveHours) * time.Hour)
 	if err != nil {
@@ -471,8 +507,10 @@ func (svr *Service) Run(ctx context.Context) {
 	if svr.quicListener != nil {
 		go svr.HandleQUICListener(svr.quicListener)
 	}
-	go svr.HandleListener(svr.websocketListener, false)
-	go svr.HandleListener(svr.tlsListener, false)
+	if !svr.isolated {
+		go svr.HandleListener(svr.websocketListener, false)
+		go svr.HandleListener(svr.tlsListener, false)
+	}
 
 	if svr.rc.NatHoleController != nil {
 		go svr.rc.NatHoleController.CleanWorker(svr.ctx)
@@ -533,8 +571,17 @@ func (svr *Service) closeResources() {
 		svr.sshTunnelGateway.Close()
 	}
 	svr.rc.Close()
-	svr.muxer.Close()
+	if svr.muxer != nil {
+		svr.muxer.Close()
+	}
 	svr.ctlManager.Close()
+}
+
+type peerIdentityContextKey struct{}
+
+func peerIdentityFromContext(ctx context.Context) string {
+	fingerprint, _ := ctx.Value(peerIdentityContextKey{}).(string)
+	return fingerprint
 }
 
 func (svr *Service) handleConnection(ctx context.Context, conn net.Conn, internal bool, session io.Closer) {
@@ -568,7 +615,7 @@ func (svr *Service) handleConnection(ctx context.Context, conn net.Conn, interna
 				}
 			}
 			if err == nil {
-				ctl, err = svr.RegisterControl(controlConn, m, internal, acceptedConn.wireProtocol, acceptedConn.udpPacketCodec, session)
+				ctl, err = svr.registerControl(controlConn, m, internal, acceptedConn.wireProtocol, acceptedConn.udpPacketCodec, session, peerIdentityFromContext(ctx))
 			}
 		}
 
@@ -607,11 +654,12 @@ func (svr *Service) handleConnection(ctx context.Context, conn net.Conn, interna
 			return
 		}
 	case *msg.NewWorkConn:
-		if err := svr.RegisterWorkConn(
+		if err := svr.registerWorkConn(
 			acceptedConn.conn,
 			m,
 			acceptedConn.wireProtocol,
 			acceptedConn.clientHelloPresent,
+			peerIdentityFromContext(ctx),
 		); err != nil {
 			_ = acceptedConn.conn.WriteMsg(&msg.StartWorkConn{
 				Error: util.GenerateResponseErrorString("invalid NewWorkConn", err, lo.FromPtr(svr.cfg.DetailedErrorsToClient)),
@@ -619,6 +667,10 @@ func (svr *Service) handleConnection(ctx context.Context, conn net.Conn, interna
 			conn.Close()
 		}
 	case *msg.NewVisitorConn:
+		if svr.isolated {
+			conn.Close()
+			return
+		}
 		if err = svr.RegisterVisitorConn(conn, m, acceptedConn.wireProtocol); err != nil {
 			xl.Warnf("register visitor conn error: %v", err)
 			_ = acceptedConn.conn.WriteMsg(&msg.NewVisitorConnResp{
@@ -780,6 +832,7 @@ func (ac *acceptedConnection) handleClientHello(conn net.Conn, wireConn *wire.Co
 // If internal is true, it means that this listener is used for internal communication like ssh tunnel gateway.
 // TODO(fatedier): Pass some parameters of listener/connection through context to avoid passing too many parameters.
 func (svr *Service) HandleListener(l net.Listener, internal bool) {
+	pendingIdentityHeaders := make(chan struct{}, 32)
 	// Listen for incoming connections from client.
 	for {
 		c, err := l.Accept()
@@ -787,13 +840,20 @@ func (svr *Service) HandleListener(l net.Listener, internal bool) {
 			log.Warnf("listener for incoming connections from client closed")
 			return
 		}
+		if svr.isolated && !internal {
+			if err := privsep.Verify(c, svr.isolatedUID); err != nil {
+				c.Close()
+				continue
+			}
+		}
 		// inject xlog object into net.Conn context
 		xl := xlog.New()
 		ctx := context.Background()
 
-		c = netpkg.NewContextConn(xlog.NewContext(ctx, xl), c)
+		ctx = xlog.NewContext(ctx, xl)
+		c = netpkg.NewContextConn(ctx, c)
 
-		if !internal {
+		if !internal && !svr.isolated {
 			log.Tracef("start check TLS connection...")
 			originConn := c
 			forceTLS := svr.cfg.Transport.TLS.Force
@@ -810,8 +870,20 @@ func (svr *Service) HandleListener(l net.Listener, internal bool) {
 				c.Close()
 				continue
 			}
-			if _, err := svr.pqIdentity.ServerHandshake(ctx, c); err != nil {
+			fingerprint, err := svr.pqIdentity.ServerHandshake(ctx, c)
+			if err != nil {
 				log.Warnf("PQC-FRP rejected client connection: identity handshake failed: %v", err)
+				c.Close()
+				continue
+			}
+			ctx = context.WithValue(ctx, peerIdentityContextKey{}, fingerprint)
+		}
+
+		readIdentity := svr.isolated && !internal
+		if readIdentity {
+			select {
+			case pendingIdentityHeaders <- struct{}{}:
+			default:
 				c.Close()
 				continue
 			}
@@ -819,6 +891,19 @@ func (svr *Service) HandleListener(l net.Listener, internal bool) {
 
 		// Start a new goroutine to handle connection.
 		go func(ctx context.Context, frpConn net.Conn) {
+			if readIdentity {
+				err := frpConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+				var fingerprint string
+				if err == nil {
+					fingerprint, err = privsep.ReadPeerIdentity(frpConn)
+				}
+				<-pendingIdentityHeaders
+				if err != nil || frpConn.SetReadDeadline(time.Time{}) != nil {
+					frpConn.Close()
+					return
+				}
+				ctx = context.WithValue(ctx, peerIdentityContextKey{}, fingerprint)
+			}
 			if lo.FromPtr(svr.cfg.Transport.TCPMux) && !internal {
 				fmuxCfg := fmux.DefaultConfig()
 				fmuxCfg.KeepAliveInterval = time.Duration(svr.cfg.Transport.TCPMuxKeepaliveInterval) * time.Second
@@ -879,6 +964,16 @@ func (svr *Service) RegisterControl(
 	udpPacketCodec string,
 	session io.Closer,
 ) (*Control, error) {
+	return svr.registerControl(ctlConn, loginMsg, internal, wireProtocol, udpPacketCodec, session, "")
+}
+
+func (svr *Service) registerControl(
+	ctlConn *msg.Conn, loginMsg *msg.Login, internal bool, wireProtocol, udpPacketCodec string,
+	session io.Closer, peerIdentity string,
+) (*Control, error) {
+	if svr.isolated && peerIdentity == "" {
+		return nil, fmt.Errorf("missing verified peer identity")
+	}
 	switch wireProtocol {
 	case wire.ProtocolV1:
 		if udpPacketCodec != "" {
@@ -932,6 +1027,7 @@ func (svr *Service) RegisterControl(
 		ServerCfg:      svr.cfg,
 		WireProtocol:   wireProtocol,
 		UDPPacketCodec: udpPacketCodec,
+		PeerIdentity:   peerIdentity,
 	})
 	if err != nil {
 		xl.Warnf("create new controller error: %v", err)
@@ -962,6 +1058,11 @@ func (svr *Service) RegisterWorkConn(
 	workWireProtocol string,
 	workClientHelloPresent bool,
 ) error {
+	return svr.registerWorkConn(workConn, newMsg, workWireProtocol, workClientHelloPresent, "")
+}
+func (svr *Service) registerWorkConn(
+	workConn *msg.Conn, newMsg *msg.NewWorkConn, workWireProtocol string, workClientHelloPresent bool, peerIdentity string,
+) error {
 	if workClientHelloPresent {
 		return fmt.Errorf("ClientHello is not allowed on work connections")
 	}
@@ -970,6 +1071,9 @@ func (svr *Service) RegisterWorkConn(
 	if !exist {
 		xl.Warnf("no client control found for run id [%s]", newMsg.RunID)
 		return fmt.Errorf("no client control found for run id [%s]", newMsg.RunID)
+	}
+	if err := checkWorkIdentity(svr.isolated, ctl.sessionCtx.PeerIdentity, peerIdentity); err != nil {
+		return err
 	}
 	if workWireProtocol != ctl.sessionCtx.WireProtocol {
 		return fmt.Errorf("work connection wire protocol mismatch: got %s want %s", workWireProtocol, ctl.sessionCtx.WireProtocol)
@@ -1023,4 +1127,11 @@ func (svr *Service) RegisterVisitorConn(visitorConn net.Conn, newMsg *msg.NewVis
 		return nil
 	}
 	return admit("", wireProtocol, "")
+}
+
+func checkWorkIdentity(required bool, controlPeer, workPeer string) error {
+	if (required && controlPeer == "") || controlPeer != workPeer {
+		return fmt.Errorf("work connection peer identity mismatch")
+	}
+	return nil
 }

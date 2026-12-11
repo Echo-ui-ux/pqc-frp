@@ -1,587 +1,193 @@
-# PQC-FRP
+# PQC-FRP：四角色原生沙箱开发版
 
 基于官方 [FRP](https://github.com/fatedier/frp) v0.72.0（commit `bafec21abce5f91ae4a05b4bd19c55543c263128`）改造的后量子加密 FRP。
 
-PQC-FRP 在 frpc 与 frps 之间同时提供 **TLS 1.3 混合后量子密钥交换** 和 **ML-DSA-65 双向身份认证**，并拒绝或禁用无法执行同一策略的旁路入口。它面向希望提前抵御“先保存密文、以后再量子解密”风险的自建 FRP 场景。
+本项目在 frpc 与 frps 之间启用 **TLS 1.3 混合后量子密钥交换** 和 **ML-DSA-65 双向身份认证**。这是一份源码，覆盖 Linux、macOS 和 Windows；跨机协议相同，各系统用自己的本机 IPC 与部署方式。
 
 ---
 
-## 1. 项目介绍
+在四角色隔离模式下，Wire、TLS、ML-DSA 签名和 FRP 转发以四个不同的非管理员账户运行。本机 IPC 不会暴露成 TCP 端口；跨机仍是 TCP + TLS 1.3 + ML-DSA-65。本项目没有把 TLS 加密、解密拆成两个独立进程。
 
-### 1.1 是什么
-
-PQC-FRP 是 frp v0.72.0 的完整源码分支，不是补丁包，也不是重新实现的代理协议。基于 TCP 的功能（TCP 代理、TCPMux 等）保留，但客户端到服务端的连接被强制要求：
-
-1. **传输层**：TLS 1.3，密钥交换只允许 `X25519MLKEM768`（X25519 与 ML-KEM-768 的混合组，FIPS 203）。
-2. **身份层**：在 TLS 通道内执行 ML-DSA-65（FIPS 204）双向身份握手，双方公钥必须预先固定。
-
-### 1.2 解决什么问题
-
-传统 TLS 的密钥交换（如纯 X25519）和证书签名（如 RSA/ECDSA）都不是后量子安全的。攻击者可以先记录加密流量，等量子计算机成熟后再解密，即 “harvest now, decrypt later”。
-
-PQC-FRP 的应对方式：
-
-- 用 `X25519MLKEM768` 保护连接机密性，即使 X25519 被量子攻破，ML-KEM-768 仍提供保护。
-- 用 ML-DSA-65 对双方身份做后量子签名认证，防止身份被量子伪造。
-- 身份签名绑定当前 TLS 通道和双方随机数，无法跨连接重放。
-- 服务端只信任配置中固定的客户端公钥，客户端也只信任固定的服务端公钥。
-
-### 1.3 安全边界
-
-**受保护的范围：**
-
-- frpc → frps 的 TCP 连接，包括控制连接、工作连接和访客连接。TCPMux 开启时这些流共享同一条物理连接的握手；关闭时每条物理连接各自握手。
-- 每条底层 TCP 连接在进入 FRP 消息解析或 yamux 之前完成 ML-DSA 身份握手。
-
-**不受保护或不能声称完全后量子安全的部分：**
-
-- 公网访问者 → frps 代理端口这一段连接。
-- frpc → 本地应用这一段连接。
-- X.509 证书仍使用传统算法（示例脚本使用 RSA 3072）。ML-DSA 只保护身份层，证书链本身不是后量子安全的。
-- TLS 协议实现（Go 标准库）自身的漏洞不在本项目覆盖范围内。
-- 未实现基于 ML-DSA 的 X.509 证书，因为 Go 标准库尚不支持。
-- 本项目尚未经过独立密码学审计，不应直接用于生产环境。
-
-### 1.4 已知限制
-
-- frpc 只支持 `tcp` 传输；`kcp`、`quic`、`websocket`、`wss` 会被配置校验拒绝。
-- frps 不允许启用 `kcpBindPort`、`quicBindPort`、`sshTunnelGateway.bindPort`。
-- 必须是 TLS + 双向证书校验；frps 必须处于强制 TLS 模式（配置 `trustedCaFile` 后会自动把 `transport.tls.force` 置为 true，也可显式配置）。
-- 两端都必须是 PQC-FRP 二进制，原版 frp 无法与它建立连接。
-- 每个客户端应使用独立的 ML-DSA 密钥，密钥文件必须妥善保管。
-- 仅验证了 Linux/Windows/macOS/FreeBSD 的编译打包；运行验证以 Linux 为主。
-
----
-
-## 2. 怎么使用（两台 Linux 服务器）
-
-以下流程以：
-
-- **A 服务器**：公网 frps
-- **B 服务器**：内网 frpc
-- 代理目标：B 的 `127.0.0.1:8080` 映射到 A 的 `127.0.0.1:18080`
-
-### 2.1 获取二进制
-
-在 A、B 上分别下载对应架构的构建产物。先确认架构：
-
-```bash
-uname -m   # x86_64 对应 amd64，aarch64 对应 arm64
-```
-
-**方式一（推荐）：从 GitHub Releases 下载，免登录公开直链。**
-
-以 v0.72.0-pqc.1 版本、amd64 架构为例（arm64 把 `amd64` 换成 `arm64`）：
-
-```bash
-wget https://github.com/Echo-ui-ux/pqc-frp/releases/download/v0.72.0-pqc.1/pqc-frp-v0.72.0-pqc.1-linux-amd64.zip
-unzip pqc-frp-v0.72.0-pqc.1-linux-amd64.zip -d ./pqc-frp-bin
-cd ./pqc-frp-bin
-sha256sum -c SHA256SUMS
-chmod +x frps frpc pqc-keygen
-./frps -v   # 应输出 0.72.0-pqc.1
-./frpc -v
-```
-
-所有版本和平台见 [Releases 页面](https://github.com/Echo-ui-ux/pqc-frp/releases)。整包校验和文件为 `pqc-frp-<版本>-checksums.txt`（对 zip 文件本身）。
-
-**方式二：从 GitHub Actions 下载（需要已登录 `gh`，适合取未发版的最新构建）：**
-
-```bash
-gh run list -R Echo-ui-ux/pqc-frp --workflow pq-build.yml --limit 5
-# 取最新一次成功的 RUN_ID
-gh run download RUN_ID -R Echo-ui-ux/pqc-frp -n pqc-frp-linux-amd64 -D ./pqc-frp-bin
-cd ./pqc-frp-bin
-sha256sum -c SHA256SUMS
-chmod +x frps frpc pqc-keygen
-./frps -v
-```
-
-每个产物包含 `frpc`、`frps`、`pqc-keygen`、示例配置、README、LICENSE 和 `SHA256SUMS`。
-
-也可以从源码自行编译（要求 Go 1.27 或更高）：
-
-```bash
-git clone https://github.com/Echo-ui-ux/pqc-frp.git
-cd pqc-frp
-CGO_ENABLED=0 go build -tags frpc,noweb -o bin/frpc ./cmd/frpc
-CGO_ENABLED=0 go build -tags frps,noweb -o bin/frps ./cmd/frps
-CGO_ENABLED=0 go build -o bin/pqc-keygen ./cmd/pqc-keygen
-```
-
-### 2.2 生成证书与 ML-DSA 密钥
-
-在可信的离线管理机上克隆源码，使用仓库内脚本：
-
-```bash
-git clone https://github.com/Echo-ui-ux/pqc-frp.git
-cd pqc-frp
-
-# 域名或 IP 必须与客户端 transport.tls.serverName 完全一致
-python3 pq-frp/create-certs.py --server-name frps.example.com --output certs
-```
-
-生成 ML-DSA 身份密钥：
-
-```bash
-./bin/pqc-keygen -dir certs -name server
-./bin/pqc-keygen -dir certs -name client
-```
-
-> 如果使用下载的构建产物而不是源码编译，请把 `./bin/pqc-keygen` 换成产物目录下的 `./pqc-keygen`；证书脚本需要管理机具备 `python3` 和 `openssl`。
-
-会得到：
-
-- 服务端：`certs/server.pqkey`、`certs/server.pub`
-- 客户端：`certs/client.pqkey`、`certs/client.pub`
-- 公钥指纹形如 `sha256:...`，用于线下核对
-
-注意：
-
-- `create-certs.py` 和 `pqc-keygen` 都拒绝覆盖已存在的目录/文件。
-- `ca.key` 只留在签发机器上，必须离线保管。
-- 每个真实客户端都应生成自己独立的 ML-DSA 密钥。
-
-### 2.3 分发文件
-
-先在 A、B 上创建目录：
-
-```bash
-sudo mkdir -p /opt/pqc-frp
-```
-
-然后分发：
-
-```bash
-# A 服务器
-scp certs/server.crt certs/server.key certs/ca.crt certs/server.pqkey certs/client.pub root@A:/opt/pqc-frp/
-scp frps root@A:/opt/pqc-frp/
-
-# B 服务器
-scp certs/client.crt certs/client.key certs/ca.crt certs/client.pqkey certs/server.pub root@B:/opt/pqc-frp/
-scp frpc root@B:/opt/pqc-frp/
-```
-
-最终文件布局：
-
-| 文件 | A（frps） | B（frpc） |
+| 平台 | 本机 IPC 与身份校验 | 部署入口 |
 |---|---|---|
-| 自己的 ML-DSA 私钥 | `server.pqkey` | `client.pqkey` |
-| 对端 ML-DSA 公钥 | `client.pub` | `server.pub` |
-| TLS 证书 | `server.crt` / `server.key` | `client.crt` / `client.key` |
-| CA 公钥 | `ca.crt` | `ca.crt` |
+| Linux | Unix socket + `SO_PEERCRED` UID；TLS/Signer 另有限制网络 socket 的 seccomp，systemd 部署加上权限与 cgroup 规则 | [Linux 部署和验收](#linux-部署与使用) |
+| macOS | Unix socket + `LOCAL_PEERCRED` UID；按不同本地用户和文件／socket 权限划分，**不等同 Linux seccomp** | [macOS 启动说明](pq-frp/privsep/darwin/README.zh.md) |
+| Windows | 本机 named pipe + NTFS/管道 ACL + 账户 SID 校验；**没有 Linux seccomp 或 systemd** | [Windows 配置和启动说明](pq-frp/privsep/windows/README.zh.md) |
 
-### 2.4 服务端配置
+三平台都要分别验证各角色的文件及 IPC 权限。请区分“编译通过”和“在目标系统上跑通隔离”：见[验证记录](pq-frp/privsep/VALIDATION.zh.md)。
 
-`/opt/pqc-frp/frps.toml`：
+### 本次更新（2026-12-11）
 
-```toml
-bindAddr = "0.0.0.0"
-bindPort = 7000
-proxyBindAddr = "127.0.0.1"
+- 新增 `pq-frp/privsep/native_start.py`：三端共用一个启动入口。Linux 首选 Landlock + seccomp，macOS 首选实验 Seatbelt，Windows 尚未接入四角色 AppContainer，目前直接提示后端不可用。无 Docker 依赖。
+- 仅在**启动前明确确认沙箱不可用**时，才用单独指定的普通 PQC-FRP 二进制与 TOML。普通模式仍校验双向 TLS 和 ML-DSA 对端公钥，但四角色隔离关闭。权限、配置、证书、认证和运行故障都不会触发回退；`--require-sandbox` 禁止降级。
+- Linux 渲染器默认生成内置沙箱配置。四角色模式的连接时序和跨机协议未改；本次没有实施 ML-DSA 公钥缓存、修改验签或改发包。
+- **测试结论：这是开发快照，不是生产版。** 启动模式测试 7 项通过；Linux 云端实测 `ENOSYS` 时选普通模式，严格模式则拒绝启动。普通模式此轮联调时，新入口与直接启动既有二进制均遇到 TLS 握手 EOF，未通过端到端测试。Landlock 及 macOS/Windows 原生测试尚未完成。
 
-# 旁路入口必须关闭，否则 frps 拒绝启动
-kcpBindPort = 0
-quicBindPort = 0
+**重连组件测试**：使用真实 Signer、临时密钥和现有重试逻辑。64 个客户端同时请求时，限流 32 次，出签 p95 约 2.19 秒；实验首轮抖动把限流降到 21 次，却把 p95 拉长到 2.83 秒，未采用。16 次/秒限额和生产退避均未改。详见[原始结果和复跑命令](pq-frp/privsep/VALIDATION.zh.md#同时重连signer-组件基线2026-12-11)。组件数据不等同实际业务恢复时间。
 
-transport.tcpMux = true
-transport.tls.force = true
-transport.tls.certFile = "server.crt"
-transport.tls.keyFile = "server.key"
-transport.tls.trustedCaFile = "ca.crt"
+### 不用 Docker 的原生沙箱
 
-# 自己的 ML-DSA 私钥 + 允许接入的客户端公钥
-transport.pq.keyFile = "server.pqkey"
-transport.pq.trustedPeerKeys = ["client.pub"]
+| 平台 | 本版新增 | 交付状态 |
+|---|---|---|
+| Linux | 四个角色可启用进程内 Landlock + seccomp。分别限制可读文件、IPC 路径与 TCP 端口；TLS/Signer 禁止创建 IP socket。原 systemd 白名单继续限制 IP 地址。 | 默认 render.py 渲染内置沙箱。seccomp 已实测；云端不提供 Landlock 系统调用，完整验收待原生机。 |
+| macOS | 四个原生 Seatbelt 策略，通过系统 sandbox-exec 启动现有 Go 角色，不加容器、VM 或常驻代理。 | 实验实现。系统接口已弃用，不是签名版 App Sandbox/XPC。只做了离线测试，未在 Mac 跑通。 |
+| Windows | AppContainer + Job Object 匿名管道探针，带显式句柄白名单和零网络 capability 检查。 | **探针尚未接入四角色**，仅在 x64/ARM64 交叉编译。原来的 Named Pipe/ACL 不算 AppContainer。 |
 
-auth.token = "替换为两端相同的随机值"
+[原生部署、限制与验收步骤](pq-frp/privsep/NATIVE-SANDBOX.zh.md)。外部 TCP/TLS/ML-DSA 握手和发包方式均未改变。Linux/macOS 角色内仍用 Unix socket；Windows 原实现仍用 named pipe，只有新探针是匿名管道。
 
-# 表必须放在文件末尾，否则后面的顶层键会被解析到该表下面
-[sshTunnelGateway]
-bindPort = 0
-```
+**启动默认优先沙箱**：用 [三端统一启动入口](pq-frp/privsep/NATIVE-SANDBOX.zh.md#三端统一启动优先沙箱确认不支持才走普通-pqc-frp)。只有启动前确认后端不可用，才会用单独指定的普通配置回退到单进程 PQC-FRP；认证和加密不降级。加 --require-sandbox 可禁止回退。Windows 后端尚未接入，因此当前会走普通模式。手动直接启动二进制仍按给定配置运行。
 
-生成共享 token：
+### 本版连接有什么变化
 
-```bash
-openssl rand -hex 32
-```
-
-将结果同时填入 A 和 B 的 `auth.token`。
-
-如果接入多个客户端，把每个客户端各自的公钥文件都加入列表，例如 `transport.pq.trustedPeerKeys = ["client1.pub", "client2.pub"]`；不要共用同一个客户端私钥。
-
-### 2.5 客户端配置
-
-`/opt/pqc-frp/frpc.toml`：
-
-```toml
-serverAddr = "frps.example.com"
-serverPort = 7000
-
-transport.protocol = "tcp"
-transport.tcpMux = true
-transport.tls.enable = true
-transport.tls.disableCustomTLSFirstByte = true
-transport.tls.serverName = "frps.example.com"
-transport.tls.certFile = "client.crt"
-transport.tls.keyFile = "client.key"
-transport.tls.trustedCaFile = "ca.crt"
-
-# 自己的 ML-DSA 私钥 + 允许信任的服务端公钥
-transport.pq.keyFile = "client.pqkey"
-transport.pq.trustedPeerKeys = ["server.pub"]
-
-auth.token = "与服务端相同的随机值"
-
-[[proxies]]
-name = "example"
-type = "tcp"
-localIP = "127.0.0.1"
-localPort = 8080
-remotePort = 18080
-```
-
-关键点：
-
-- `transport.tls.serverName` 必须与证书 SAN 一致。`serverAddr` 可用 IP，但 `serverName` 要填证书中的域名。
-- `trustedPeerKeys` 填**对方**的公钥文件，不要填自己的。
-- 配置中的相对路径按进程工作目录解析，systemd 必须设置 `WorkingDirectory=/opt/pqc-frp`。
-
-多个代理：在配置文件里写多个 `[[proxies]]` 块即可。每个代理的 `name` 必须唯一，`remotePort` 在同一 frps 上不能与其他 TCP 代理冲突。例如同时暴露 SSH 和一个 Web 服务：
-
-```toml
-[[proxies]]
-name = "ssh"
-type = "tcp"
-localIP = "127.0.0.1"
-localPort = 22
-remotePort = 6022
-
-[[proxies]]
-name = "web"
-type = "tcp"
-localIP = "127.0.0.1"
-localPort = 8080
-remotePort = 18080
-```
-
-代理端口默认只绑定在 frps 的 `proxyBindAddr`（示例为 `127.0.0.1`），要公网访问需自行调整并放行防火墙。
-
-### 2.6 systemd 启动与开机自启
-
-两台机器都创建运行用户并设置权限：
-
-```bash
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin frp
-sudo chown -R frp:frp /opt/pqc-frp
-sudo chmod 600 /opt/pqc-frp/*.key /opt/pqc-frp/*.pqkey /opt/pqc-frp/*.toml
-```
-
-写好配置后、启动服务前，先用内置的 `verify` 子命令校验两端配置（配置文件权限已收紧为 600，需以 `frp` 用户执行）：
-
-```bash
-# A（frps），期望输出：frps: the configuration file ... syntax is ok
-sudo -u frp /opt/pqc-frp/frps verify -c /opt/pqc-frp/frps.toml
-
-# B（frpc），期望输出：frpc: the configuration file ... syntax is ok
-sudo -u frp /opt/pqc-frp/frpc verify -c /opt/pqc-frp/frpc.toml
-```
-
-`verify` 会执行与启动时完全相同的配置加载和 PQC 校验规则（缺失 `transport.pq.*`、未强制 TLS、误开 KCP/QUIC 等都会在这里报出来），通过后再继续下面的 systemd 步骤。
-
-A 创建 `/etc/systemd/system/pqc-frp-server.service`：
-
-```ini
-[Unit]
-Description=PQC-FRP server
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=frp
-Group=frp
-WorkingDirectory=/opt/pqc-frp
-ExecStart=/opt/pqc-frp/frps -c /opt/pqc-frp/frps.toml
-Restart=on-failure
-RestartSec=5
-LimitNOFILE=1048576
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-CapabilityBoundingSet=
-AmbientCapabilities=
-
-[Install]
-WantedBy=multi-user.target
-```
-
-B 创建 `/etc/systemd/system/pqc-frp-client.service`：
-
-```ini
-[Unit]
-Description=PQC-FRP client
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=frp
-Group=frp
-WorkingDirectory=/opt/pqc-frp
-ExecStart=/opt/pqc-frp/frpc -c /opt/pqc-frp/frpc.toml
-Restart=on-failure
-RestartSec=5
-LimitNOFILE=1048576
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-CapabilityBoundingSet=
-AmbientCapabilities=
-
-[Install]
-WantedBy=multi-user.target
-```
-
-启用：
-
-```bash
-sudo systemctl daemon-reload
-# A
-sudo systemctl enable --now pqc-frp-server
-# B
-sudo systemctl enable --now pqc-frp-client
-```
-
-`ProtectSystem=strict` 会使文件系统只读。默认日志输出到 stdout，由 journald 收集，不受影响；如果你在配置中把日志写入文件，需要额外添加 `ReadWritePaths=`。
-
-### 2.7 防火墙
-
-只放行控制端口 7000：
-
-```bash
-# firewalld
-sudo firewall-cmd --permanent --add-port=7000/tcp && sudo firewall-cmd --reload
-
-# 或 ufw
-sudo ufw allow 7000/tcp
-```
-
-`proxyBindAddr = "127.0.0.1"` 表示代理端口默认只在本机可用。需要公网访问时再显式修改并评估风险。
-
-### 2.8 验证
-
-服务状态：
-
-```bash
-sudo systemctl status pqc-frp-server --no-pager
-sudo systemctl status pqc-frp-client --no-pager
-sudo journalctl -u pqc-frp-server -n 100 --no-pager
-sudo journalctl -u pqc-frp-client -n 100 --no-pager
-```
-
-**握手与登录成功**。代码没有单独打印“握手成功”一行，成功表现为：
-
-- B 的 frpc 日志出现：
-  - `login to server success, get run id [...]`
-  - `[example] start proxy success`
-- A 的 frps 日志出现：
-  - `client login info: ip [...]`
-  - `new proxy [example] type [tcp] success`
-- 两端都没有身份握手失败日志。
-
-握手失败时的日志取决于被拒绝的一侧：
-
-- frps 拒绝客户端：`PQC-FRP rejected client connection: identity handshake failed: client ML-DSA identity sha256:... is not trusted`
-- frpc 拒绝服务端：`PQC-FRP identity handshake failed: server ML-DSA identity sha256:... is not trusted`
-- 服务端拒绝后，客户端也可能只看到 `PQC-FRP identity handshake failed: ... EOF` 或连接被重置。
-
-通常是对端公钥没有加入 `trustedPeerKeys`，或两端公钥文件放反。
-
-**代理连通性**。在 B 上启动临时后端：
-
-```bash
-mkdir -p /tmp/pqc-demo && cd /tmp/pqc-demo
-python3 -m http.server 8080 --bind 127.0.0.1
-```
-
-在 A 上验证：
-
-```bash
-curl -v http://127.0.0.1:18080/
-ss -lntp | grep 18080
-```
-
-返回 HTTP 200 表示控制连接、ML-DSA 身份握手、工作连接和 TCP 代理链路均正常。
-
-**确认非 TLS 被拒绝**：
-
-```bash
-sudo journalctl -u pqc-frp-server | grep "PQC-FRP rejected a non-TLS client connection"
-```
-
-出现该日志说明明文连接已被拒绝，属于预期行为。
-
-### 2.9 常见报错
-
-| 报错 | 原因 |
+| 部位 | 现在怎么工作 |
 |---|---|
-| `PQC-FRP requires transport.pq.keyFile` | 未配置 ML-DSA 私钥 |
-| `PQC-FRP requires transport.pq.trustedPeerKeys` | 未配置对端公钥 |
-| `PQC-FRP requires transport.tls.force to be true` | frps 未强制 TLS |
-| `PQC-FRP requires client certificate verification...` | frps 未配置 `trustedCaFile` |
-| `PQC-FRP disables kcpBindPort` / `quicBindPort` / `sshTunnelGateway.bindPort` | 配置校验阶段发现仍启用了对应入口；运行时对应错误为 `PQC-FRP disables KCP, QUIC and SSH tunnel gateway listeners` |
-| `PQC-FRP requires transport.protocol to be "tcp", got ...` | frpc 使用了 kcp/quic/websocket/wss |
-| `... is not trusted` | 对端公钥未加入 `trustedPeerKeys` |
-| `x509: certificate signed by unknown authority` | 两端 CA 不一致或未配置 `trustedCaFile` |
-| `x509: certificate is valid for ..., not ...` | `serverName` 与证书 SAN 不一致 |
+| 外网连接 | Wire 是唯一负责拨号或监听**隧道 TCP 端口**的进程，只搬 TLS 记录；不读取 TLS 或 ML-DSA 私钥。服务端的业务代理端口由 FRP 转发角色另行监听。 |
+| 握手与签名 | 保留外部 `PQFRPID1`：先做 TLS 1.3 双向证书校验，只允许 `X25519MLKEM768`，再在同一 TLS 通道内做 ML-DSA-65 双向认证。TLS 进程通过本机 IPC 向签名进程请求证明；签名进程按角色检查固定公钥与握手证据，有限流及脱敏审计。 |
+| 登录与工作连接 | 服务端 TLS **验证完客户端证明**，才连接本机 frps 的明文 IPC，并写入本地版本头和已验证的公钥指纹。frps 先核对本机对端 UID／SID，再读取指纹；指纹绑定控制会话，其他身份不能接管当前 RunID 或加入其工作连接。FRP 原有 token 校验仍保留。 |
+| 超时、退出与负载 | 握手中和已建立的连接分别设并发上限；默认每角色 32 条握手中、128 条已建立转发，握手 15 秒、无数据空闲 600 秒、半关闭排空 30 秒，可按部署调整。角色退出或超限会断开连接，不回退成明文。部署样例发生角色故障时停止整套服务，不自动重启。 |
 
-### 2.10 关键坑清单
+### 当前连接时序
 
-1. 两端都必须是 PQC-FRP 二进制，原版 frp 无法连接。
-2. `trustedPeerKeys` 是对方的公钥，不是自己的。
-3. `serverName` 必须与证书 SAN 一致；IP 证书和域名证书不能混用。
-4. 相对路径受 `WorkingDirectory` 影响，systemd 中必须设置正确。
-5. 私钥和配置文件权限 600，属主必须是运行用户 `frp`。
-6. 两端 token 必须一致。
-7. frps 不要启用 KCP、QUIC、SSH 网关；frpc 不要使用非 TCP 协议。
-8. 每个客户端使用独立 ML-DSA 密钥，不要共用。
-9. `create-certs.py` 和 `pqc-keygen` 不覆盖已有文件，重试时换新目录或新名称。
-10. `ProtectSystem=strict` 下如果配置了文件日志，需要 `ReadWritePaths=`。
-11. 防火墙只需放行 7000/tcp，除非你主动暴露代理端口。
-12. 示例 systemd 清空了 capability，不适合监听低于 1024 的端口；改用高位端口或按需配置 capability。
-13. X.509 证书仍是传统算法，不能宣称整个栈完全后量子安全。
-14. 两端 `transport.tcpMux` 必须一致，否则连接无法正常工作；示例均为 true。
+下图以一条底层隧道连接为单位。跨机箭头上的握手内容均由两边 Wire 转发，只有 TLS 端点参与密码校验；两个签名进程只和本机 TLS 说话。TLS 1.3 握手完成前不发送 ML-DSA 层数据。
 
----
+```mermaid
+sequenceDiagram
+    participant C as frpc 转发
+    participant CT as 客户端 TLS
+    participant CS as 客户端签名
+    participant W as 两端 Wire
+    participant ST as 服务端 TLS
+    participant SS as 服务端签名
+    participant S as frps 转发
 
-## 3. 相对原版 frp v0.72.0 的改动
-
-### 3.1 TLS 策略
-
-新增 `pkg/transport/pq_strict.go`：
-
-- 客户端只允许 `transport.protocol = "tcp"` 且 `transport.tls.enable = true`。
-- 服务端要求 `transport.tls.force = true`，并要求 `ClientAuth = RequireAndVerifyClientCert` 且配置了 `ClientCAs`。
-- 两端统一设置：
-  - `MinVersion = MaxVersion = TLS 1.3`
-  - `CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}`
-  - `SessionTicketsDisabled = true`
-- 客户端拒绝 `InsecureSkipVerify` 和缺少客户端证书的配置。
-
-### 3.2 ML-DSA 身份层
-
-新增 `pkg/transport/pq_identity.go`，在 TLS 握手完成后、任何 FRP 消息之前执行：
-
-| 项目 | 实现 |
-|---|---|
-| 算法 | ML-DSA-65（FIPS 204） |
-| 协议标识 | `PQFRPID1` |
-| 帧类型 | `1` 客户端 Hello、`2` 服务端 Hello、`3` 客户端证明 |
-| 客户端 Hello | `nonceC(32) + publicKeyC(1952)` |
-| 服务端 Hello | `nonceS(32) + publicKeyS(1952) + signatureS(3309)` |
-| 客户端证明 | `signatureC(3309)` |
-| 通道绑定 | TLS exporter，label `pqc-frp identity channel binding v1`，长度 32 |
-| 签名上下文 | `pqc-frp identity v1` |
-| Transcript | SHA-512(`pqc-frp identity transcript v1` + 通道绑定 + 双方 nonce + 双方公钥) |
-| 服务端签名 | 对 transcript 签名 |
-| 客户端签名 | 对 SHA-512(transcript + signatureS) 签名，绑定服务端签名 |
-| 身份 ID | 公钥 SHA-256 指纹，格式 `sha256:<hex>` |
-| 超时 | 15 秒 |
-| 信任模型 | 对端公钥必须精确命中 `transport.pq.trustedPeerKeys` 中的公钥 |
-
-身份层还会在 `pqTLSBinding` 中再次确认连接为 TLS 1.3、组为 X25519MLKEM768，并用 exporter 派生通道绑定；不满足则直接拒绝。
-
-握手接入点：
-
-- 客户端：`client/connector.go` 的 `realConnect()`，每条底层 TCP 连接在返回给 FRP 之前执行。
-- 服务端：`server/service.go` 的 `HandleListener()`，在 TLS 检查之后、yamux/FRP 消息解析之前执行。
-
-因此 TCPMux 开启时握手发生在物理连接上；TCPMux 关闭时控制连接、工作连接、访客连接都会各自握手。
-
-### 3.3 配置校验与入口收敛
-
-新增配置：
-
-```toml
-transport.pq.keyFile = "..."
-transport.pq.trustedPeerKeys = ["..."]
+    C->>CT: 连接本机明文 IPC，双方核对 UID 或 SID
+    CT->>W: 将 TLS 字节送入本机密文 IPC
+    W->>ST: Wire 建立跨机 TCP，服务端 Wire 接入本机密文 IPC
+    CT->>ST: 发起 TLS 1.3 握手，只允许 X25519MLKEM768
+    ST-->>CT: 完成双向证书校验和混合密钥交换
+    CT->>ST: TLS 内发送 PQFRPID1 客户端 Hello
+    ST->>SS: 检查客户端公钥是否可信，申请服务端握手签名
+    SS-->>ST: 返回服务端证明
+    ST-->>CT: TLS 内返回服务端 Hello 与证明
+    CT->>CS: 提交握手证据与服务端签名
+    CS-->>CT: 验证服务端证明后，返回客户端证明
+    CT->>ST: TLS 内发送客户端证明
+    par 客户端本地状态
+        CT-->>C: 本地就绪字节，只表示客户端验证通过且已发送证明
+    and 服务端认证闸门
+        ST->>ST: 验证客户端持钥证明
+        alt 认证通过
+            ST->>S: 连接本机明文 IPC，核对 UID 或 SID 并交付指纹头
+        else 拒绝
+            ST--xCT: 关闭连接，不打开 frps 的明文通路
+        end
+    end
+    opt 服务端认证通过后
+        C->>S: FRP Login（沿已加密隧道转发）
+        S-->>C: 校验 FRP token，绑定指纹，返回 LoginResp
+        C->>S: 提交同一身份的工作连接或复用流
+        S-->>C: 允许双向转发业务数据
+    end
 ```
 
-校验规则：
+- **TCPMux 开启**：控制流和工作流共享底层已认证的隧道，继承同一个已验证的指纹。
+- **TCPMux 关闭**：每条新的 TCP 工作连接独立完成 TLS 和 ML-DSA 握手；frps 检查它的指纹是否与对应控制会话一致，再接受工作连接。
+- **信任边界**：签名者能核对部分协议证据，但仍依赖 TLS 进程提供的 exporter；这不保证已被攻破的 TLS 进程绝不能滥用签名。隔离 TLS 角色内的加密与解密也仍由同一个进程处理。
 
-- frpc：生效配置必须为 `protocol = "tcp"` 且 TLS 已启用（两项都有默认值），并配置 `pq.keyFile` 和至少一个 `trustedPeerKeys`。
-- frps：TLS 必须处于强制模式（配置 `tls.trustedCaFile` 时 `Complete()` 会自动把 `tls.force` 置为 true，也可显式配置），并配置 `tls.certFile`、`tls.keyFile`、`tls.trustedCaFile`、`pq.keyFile` 和至少一个 `trustedPeerKeys`。
-- frps 的 `kcpBindPort`、`quicBindPort`、`sshTunnelGateway.bindPort` 必须为 0。
-- 运行时再次校验，避免只依赖配置层。
+### 从原项目教程迁移：哪些步骤不能照搬
 
-### 3.4 新增工具与目录
+原教程指 [Echo-ui-ux/pqc-frp 的部署说明](https://github.com/Echo-ui-ux/pqc-frp/blob/c3a2241a00ac8c55a9f683c14c58f73eb886c964/README.md#2-怎么使用两台-linux-服务器)。**证书、身份密钥与端口映射的概念沿用；配置入口、密钥归属和启动命令变了。** 本包只有这一套隔离原型，部署请按下文，不要照原教程单独启动 frpc 或 frps。
 
-- `cmd/pqc-keygen/main.go`：生成 ML-DSA-65 身份密钥。
-  - `-dir`：输出目录，默认 `.`
-  - `-name`：文件名前缀，默认 `identity`
-  - 输出 `<name>.pqkey`（0600）和 `<name>.pub`
-  - 不覆盖已有文件，并打印公钥指纹
-- `pq-frp/`：
-  - `README.md`：设计、配置与安全边界
-  - `frps.example.toml`、`frpc.example.toml`：完整示例
-  - `create-certs.py`：本地 CA 与双向 TLS 证书
-  - `smoke.py`：真实 frps/frpc 端到端测试
+| 原教程 | 本包用法 |
+|---|---|
+| 下载发布包，只运行 `frpc -c frpc.toml`、`frps -c frps.toml` | 从本包构建对应端的 frp 程序及 `pqc-privsep`；用 `node.json` 渲染四个角色，由 `pqc-frp.target` 管理。原发布包没有这里的隔离工具和本机身份头。 |
+| 手填 frp TOML 的 `transport.tls.*`、`transport.pq.*`，由 frp 进程直接读密钥 | 让渲染器生成各角色配置；TLS 私钥只给 TLS，ML-DSA 私钥只给 Signer，FRP token 只给 Forward。**不要把原 TOML 的密钥字段抄到新 Forward 配置**。 |
+| `frps.bindPort` 是 frps 接收隧道的公网端口 | 外侧隧道端口现在由 Wire 监听（`wire_address:wire_port`）；Forward 接收认证后的本机 IPC 流。原来给用户访问的业务代理仍是另一端口（`proxy_bind:proxy_port`），不要用 HTTP 请求测隧道端口。 |
+| 手动用测试服务验证转发 | 先核对四个真实 UID 和 cgroup，再用合成 TCP 流验证传输、断流和重连。测试服务端只使用明确的私网／回环地址和 IPv4 白名单。 |
 
-### 3.5 构建与测试
+**跨机器怎么传：** 仍然是 TCP → TLS 1.3（双向证书校验、强制 `X25519MLKEM768`）→ TLS 内 `PQFRPID1`（ML-DSA-65）。不是两次 TLS，也没有改到 QUIC/UDP。本包的 Wire 从标准 TLS 字节开始，不额外发送 FRP 自定义首字节。**变化发生在每台机器内部：** 密文和明文各走独立本机通道（Unix socket 或 named pipe），认证指纹通过受限的本机身份头交给 frps。保留跨机握手格式不等于已验证与原版混跑；验收时两端用同一源码构建，四个角色成套更换。
 
-- `go.mod` 升级到 Go 1.27，以使用标准库 `crypto/mldsa` 和 `X25519MLKEM768`。
-- 版本号改为 `0.72.0-pqc.1`。
-- 新增 `.github/workflows/pq-build.yml`，推送 `main` 或手动触发时执行：
-  - `gofmt` 检查
-  - `go vet ./pkg/transport`
-  - `go test ./pkg/transport`
-  - 编译 `client`、`server` 测试包
-  - 编译 `frpc`、`frps`、`pqc-keygen`
-  - 运行 `pq-frp/smoke.py`
-  - 交叉编译 Linux/Windows/macOS/FreeBSD 的 amd64/arm64，共 8 个产物
-  - 上传 Artifact，内含二进制、示例配置、文档、LICENSE 和 `SHA256SUMS`
-  - push `v*` 标签时额外执行 `release` job：将 8 个平台产物打包为 zip 连同整包校验和发布到 GitHub Releases，提供免登录公开直链
-- 新增单元测试：
-  - `pq_strict_test.go`：策略校验、真实 TLS 混合握手、拒绝纯 X25519、拒绝 TLS 1.2
-  - `pq_identity_test.go`：ML-DSA 双向握手、未固定公钥拒绝、非 TLS 拒绝、错误密钥文件拒绝
-  - `pq_replay_test.go`：跨连接重放拒绝（旧服务端 Hello 重放到新客户端、旧客户端 Hello 与证明重放到新服务端均失败），以及 rogue server 场景——客户端拒绝伪造身份且只向未固定服务端暴露一条客户端 Hello 帧，任何应用数据（含 FRP 登录消息与 auth.token）都不可能到达它
-- `pq-frp/smoke.py` 覆盖：
-  - TCPMux 开/关两种模式的真实代理数据往返
-  - 多客户端信任：服务端固定多个客户端公钥，两个 frpc 同时接入并各自完成代理往返
-  - 断线重连：重启 frps 后 frpc 自动重连并恢复代理
-  - 未固定客户端身份被拒绝，并断言服务端日志明确记录 `PQC-FRP rejected client connection` 与 `is not trusted`
-  - 示例配置校验：`tomllib` 解析 `frps.example.toml` / `frpc.example.toml` 的顶层结构，并用真实二进制以替换占位符后的示例配置互相连通
+### Linux 部署与使用
 
-### 3.6 修改文件一览
+先在两台**隔离测试 Linux** 主机上验收，不要直接暴露到公网。要求 systemd ≥249、cgroup v2、内核支持 systemd cgroup BPF、有 `bpftool`、`setpriv` 和 Python 3.9+。生成测试证书还需要 OpenSSL；源码构建需 Go 1.27+。每台只跑一个节点角色（客户端或服务端），本部署方案只支持 IPv4 和一个显式 TCP 业务代理端口。
 
-- `client/connector.go`
-- `server/service.go`
-- `pkg/transport/pq_strict.go`
-- `pkg/transport/pq_identity.go`
-- `pkg/transport/pq_strict_test.go`
-- `pkg/transport/pq_identity_test.go`
-- `pkg/transport/pq_replay_test.go`
-- `pkg/config/v1/common.go`
-- `pkg/config/v1/client.go`
-- `pkg/config/v1/server.go`
-- `pkg/config/v1/validation/client.go`
-- `pkg/config/v1/validation/server.go`
-- `cmd/pqc-keygen/main.go`
-- `pq-frp/`
-- `.github/workflows/pq-build.yml`
-- `go.mod`
-- `pkg/util/version/version.go`
-- `.gitignore`（忽略 `__pycache__/`、`*.pyc`）
-- `README.md`
+**1. 准备同一版二进制。** 从本源码包构建，不要混用此前发出的二进制。资源有限时在云端构建，把对应二进制复制到目标机的 `bin/`：
 
----
+```sh
+mkdir -p bin
+go build -p 4 -trimpath -tags frpc,noweb -o bin/frpc ./cmd/frpc
+go build -p 4 -trimpath -tags frps,noweb -o bin/frps ./cmd/frps
+go build -p 4 -trimpath -o bin/pqc-privsep ./cmd/pqc-privsep
+go build -p 4 -trimpath -o bin/pqc-keygen ./cmd/pqc-keygen
+```
 
-## 许可
+**2. 给两台机器各准备一个 `node.json`。** 服务端用 [server.example.json](pq-frp/privsep/deploy/server.example.json)，客户端用 [client.example.json](pq-frp/privsep/deploy/client.example.json)。下面是假设服务端私网地址是 `10.10.0.10`、客户端是 `10.10.0.20` 的填法；两机不要照抄模板里的监听回环地址。
 
-本项目基于 FRP，保留上游 Apache-2.0 许可证与版权声明，详见 [LICENSE](LICENSE)。
+| 字段 | 服务端 | 客户端 |
+|---|---|---|
+| `wire_address` / `wire_port` | `10.10.0.10` / `17000`，Wire 监听 | 同一地址 / 端口，Wire 拨号 |
+| `proxy_port` / `tcp_mux` | `18080` / `true` | 两项与服务端一致 |
+| 业务侧 | `proxy_bind=10.10.0.10`，`application_peer_cidrs` 只填测试访问机器的地址 | `backend_address=127.0.0.1`，`backend_port=19080`（测试服务实际监听地址） |
+| 准入与证书 | `wire_peer_cidrs=["10.10.0.20/32"]`（按服务端实际看到的客户端源地址设置） | `server_name=10.10.0.10`，须与服务端证书 SAN 一致 |
 
-再次强调：本项目尚未经过独立密码学审计，部署到生产环境前必须完成代码审计、协议审查、互操作测试和渗透测试。
+**3. 在可信的管理机生成测试凭据。** 若客户端使用上表的 `server_name`：
+
+```sh
+umask 077
+python3 pq-frp/create-certs.py --server-name 10.10.0.10 --output ./test-certs
+./bin/pqc-keygen -dir ./test-certs -name server
+./bin/pqc-keygen -dir ./test-certs -name client
+openssl rand -hex 32 > ./test-certs/auth.token
+```
+
+把以下文件分发到两台机器各自的 `node-credentials/`（建议目录权限 0700）。CA 私钥 `ca.key` 留在管理机，不分发，不提交 Git。
+
+| 目标文件 | 服务端取自 | 客户端取自 |
+|---|---|---|
+| `tls.crt` / `tls.key` | `server.crt` / `server.key` | `client.crt` / `client.key` |
+| `identity.pqkey` / `identity.pub` | `server.pqkey` / `server.pub` | `client.pqkey` / `client.pub` |
+| `peer.pub` | `client.pub` | `server.pub` |
+| `ca.crt` / `auth.token` | 两端共用同一份测试材料 | 同左 |
+
+**4. 在每台隔离主机渲染、安装和启动。** 从同一版源码的根目录执行；先服务端，后客户端：
+
+```sh
+python3 pq-frp/privsep/deploy/render.py ./node.json ./pqc-stage
+# 先审核 pqc-stage/ 生成的 JSON、TOML 和 systemd 单元
+sudo python3 pq-frp/privsep/deploy/install.py ./pqc-stage ./bin ./node-credentials
+# 安装不会启动或设为开机自启
+sudo /usr/local/libexec/pqc-frp/start-checked.sh
+```
+
+**5. 验收后再停止服务。** 以下是实际命令，假设两端 `tcp_mux=true`。客户端先启动合成测试后端，保留这个终端：
+
+```sh
+# 客户端终端一：在客户端回环地址启测试后端
+python3 pq-frp/privsep/acceptance/probe.py --port 19080
+
+# 客户端终端二：校验客户端角色权限，输出 JSON
+sudo python3 pq-frp/privsep/acceptance/run.py client-check --mux on > client-on.json
+
+# 服务端：验证双向传输、TLS 退出后的断流、重启和自动重连
+sudo python3 pq-frp/privsep/acceptance/run.py server-e2e --mux on --disposable > server-on.json
+```
+
+验收脚本要求 Python 3.11+。在上表地址示例中，服务端 `application_peer_cidrs` 要额外允许它自己的测试源地址 `10.10.0.10/32`，因为脚本从服务端访问自己的业务端口。合成后端使用二进制测试协议，**不要用 curl 测它**；只有把客户端后端换成自建 HTTP 测试服务时，才从获准的地址用 `curl --noproxy '*' http://10.10.0.10:18080/` 验证业务应用。
+
+两个 JSON 的 `status` 都是 `pass` 才算该模式通过。要验收 `tcp_mux=false`，在两台干净测试机上用关闭复用的配置重新安装，并把命令换成 `--mux off`。服务端脚本会主动终止测试 TLS 进程，不能在生产机运行。完整步骤和输出说明见[两机验收手册](pq-frp/privsep/acceptance/README.zh.md)。
+
+**6. 查状态、日志与停止。** 测完在两端执行停止命令，客户端再关闭测试后端：
+
+```sh
+sudo systemctl status pqc-frp.target
+sudo journalctl -u 'pqc-frp-*' --no-pager -n 80
+sudo systemctl stop pqc-frp.target
+```
+
+**验证状态：** 四个程序已通过 Linux、macOS、Windows 的 amd64 和 arm64 构建。Linux 的身份、签名、连接生命周期及配置测试已过；macOS / Windows 的 IPC 测试程序已交叉编译，尚未原生执行。云端禁止创建 Unix socket，未完成真实双机、不同账户的隔离转发和断流重连。见[验证记录](pq-frp/privsep/VALIDATION.zh.md)。
+
+### 保护范围与许可
+
+保护的是 frpc 与 frps 之间的隧道。访问者到 frps 业务端口、frpc 到后端应用这两段需要各自保护。TLS 的 X.509 证书仍使用传统签名；ML-DSA 是额外的通道绑定身份校验，不把传统证书变成后量子证书。
+
+本项目基于 FRP v0.72.0 及 [Echo-ui-ux/pqc-frp](https://github.com/Echo-ui-ux/pqc-frp)，继承 Apache-2.0 许可和版权声明，见 [LICENSE](LICENSE)。原项目说明见 [pq-frp/README.md](pq-frp/README.md)。

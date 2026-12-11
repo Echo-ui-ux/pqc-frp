@@ -1,0 +1,16 @@
+{
+  "mode": "server",
+  "instance": "lab-server",
+  "root": "C:\\pqc-frp\\etc",
+  "roles": {
+    "wire": "S-1-5-21-1000-2000-3000-1001",
+    "tls": "S-1-5-21-1000-2000-3000-1002",
+    "sign": "S-1-5-21-1000-2000-3000-1003",
+    "forward": "S-1-5-21-1000-2000-3000-1004"
+  },
+  "wire_address": "10.10.0.10",
+  "wire_port": 17000,
+  "proxy_port": 18080,
+  "tcp_mux": true,
+  "proxy_bind": "10.10.0.10"
+}

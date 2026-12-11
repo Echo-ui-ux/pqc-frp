@@ -1,0 +1,18 @@
+{
+  "mode": "client",
+  "instance": "lab-client",
+  "root": "C:\\pqc-frp\\etc",
+  "roles": {
+    "wire": "S-1-5-21-1000-2000-3000-1001",
+    "tls": "S-1-5-21-1000-2000-3000-1002",
+    "sign": "S-1-5-21-1000-2000-3000-1003",
+    "forward": "S-1-5-21-1000-2000-3000-1004"
+  },
+  "wire_address": "10.10.0.10",
+  "wire_port": 17000,
+  "proxy_port": 18080,
+  "tcp_mux": true,
+  "server_name": "10.10.0.10",
+  "backend_address": "127.0.0.1",
+  "backend_port": 19080
+}

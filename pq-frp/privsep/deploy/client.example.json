@@ -1,0 +1,11 @@
+{
+  "mode": "client",
+  "uid_base": 61160,
+  "wire_address": "127.0.0.1",
+  "wire_port": 17000,
+  "server_name": "localhost",
+  "backend_address": "127.0.0.1",
+  "backend_port": 19080,
+  "proxy_port": 18080,
+  "tcp_mux": true
+}

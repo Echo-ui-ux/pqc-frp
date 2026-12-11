@@ -189,6 +189,12 @@ func NewService(options ServiceOptions) (*Service, error) {
 	proxyCfgs, visitorCfgs = config.FilterClientConfigurers(options.Common, proxyCfgs, visitorCfgs)
 	proxyCfgs = config.CompleteProxyConfigurers(proxyCfgs)
 	visitorCfgs = config.CompleteVisitorConfigurers(visitorCfgs)
+	if err := checkPrivsepProxies(proxyCfgs, visitorCfgs); err != nil {
+		return nil, err
+	}
+	if os.Getenv("PQC_PRIVSEP_RED") != "" && (options.Common.WebServer.Port > 0 || options.Common.MetricsServer.Port > 0) {
+		return nil, fmt.Errorf("privsep client disables dashboard and metrics listeners")
+	}
 
 	// Create HTTP servers after all other fallible steps, rolling back the web
 	// listener if the metrics server cannot be created.
@@ -433,8 +439,26 @@ func (svr *Service) UpdateAllConfigurer(proxyCfgs []v1.ProxyConfigurer, visitorC
 	return svr.updateAllConfigurerLocked(proxyCfgs, visitorCfgs)
 }
 
+func checkPrivsepProxies(proxies []v1.ProxyConfigurer, visitors []v1.VisitorConfigurer) error {
+	if os.Getenv("PQC_PRIVSEP_RED") == "" {
+		return nil
+	}
+	if len(visitors) != 0 {
+		return fmt.Errorf("privsep TCP prototype does not support visitors")
+	}
+	for _, p := range proxies {
+		if p.GetBaseConfig().Type != "tcp" {
+			return fmt.Errorf("privsep prototype supports only tcp proxies")
+		}
+	}
+	return nil
+}
+
 // Caller must hold reloadMu.
 func (svr *Service) updateAllConfigurerLocked(proxyCfgs []v1.ProxyConfigurer, visitorCfgs []v1.VisitorConfigurer) error {
+	if err := checkPrivsepProxies(proxyCfgs, visitorCfgs); err != nil {
+		return err
+	}
 	svr.cfgMu.Lock()
 	svr.proxyCfgs = proxyCfgs
 	svr.visitorCfgs = visitorCfgs

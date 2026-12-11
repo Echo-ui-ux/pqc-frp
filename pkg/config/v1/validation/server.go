@@ -16,6 +16,7 @@ package validation
 
 import (
 	"fmt"
+	"os"
 	"slices"
 
 	"github.com/samber/lo"
@@ -65,17 +66,19 @@ func (v *ConfigValidator) ValidateServerConfig(c *v1.ServerConfig) (Warning, err
 	if !c.Transport.TLS.Force {
 		errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.tls.force to be true"))
 	}
-	if c.Transport.TLS.CertFile == "" || c.Transport.TLS.KeyFile == "" {
-		errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.tls.certFile and transport.tls.keyFile"))
-	}
-	if c.Transport.TLS.TrustedCaFile == "" {
-		errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.tls.trustedCaFile for client certificate verification"))
-	}
-	if c.Transport.PQ.KeyFile == "" {
-		errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.pq.keyFile"))
-	}
-	if len(c.Transport.PQ.TrustedPeerKeys) == 0 {
-		errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.pq.trustedPeerKeys"))
+	if os.Getenv("PQC_PRIVSEP_RED") == "" {
+		if c.Transport.TLS.CertFile == "" || c.Transport.TLS.KeyFile == "" {
+			errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.tls.certFile and transport.tls.keyFile"))
+		}
+		if c.Transport.TLS.TrustedCaFile == "" {
+			errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.tls.trustedCaFile for client certificate verification"))
+		}
+		if c.Transport.PQ.KeyFile == "" {
+			errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.pq.keyFile"))
+		}
+		if len(c.Transport.PQ.TrustedPeerKeys) == 0 {
+			errs = AppendError(errs, fmt.Errorf("PQC-FRP requires transport.pq.trustedPeerKeys"))
+		}
 	}
 
 	errs = AppendError(errs, ValidatePort(c.BindPort, "bindPort"))
