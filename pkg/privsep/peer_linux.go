@@ -39,6 +39,7 @@ func ParsePeer(value string) (Peer, error) { return parseUnixPeer(value) }
 func Dial(ctx context.Context, path string, peer Peer) (net.Conn, error) {
 	return unixDial(ctx, path, peer)
 }
+
 func Listen(path string, peer Peer) (net.Listener, error) {
 	if _, err := parseUnixPeer(string(peer)); err != nil {
 		return nil, err

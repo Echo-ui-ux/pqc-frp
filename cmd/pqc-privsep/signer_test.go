@@ -7,9 +7,9 @@ import (
 	"context"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/fatedier/frp/pkg/transport"
-	"time"
 )
 
 func TestSignerGuardBoundsBurstsAndRefills(t *testing.T) {

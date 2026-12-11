@@ -17,7 +17,6 @@ package transport
 import (
 	"bytes"
 	"context"
-	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -30,6 +29,8 @@ import (
 	"net"
 	"os"
 	"time"
+
+	"crypto/mldsa"
 )
 
 // The ML-DSA identity layer runs inside the already established TLS 1.3
@@ -240,8 +241,10 @@ func ReadPQProofRequest(r io.Reader, role PQProofRole) (PQProofRequest, error) {
 	}
 	i, j, k, l := pqChannelBindingLength, pqChannelBindingLength+pqNonceSize,
 		pqChannelBindingLength+2*pqNonceSize, pqChannelBindingLength+2*pqNonceSize+pqPublicKeySize
-	return PQProofRequest{Role: role, ChannelBinding: input[:i], ClientNonce: input[i:j],
-		ServerNonce: input[j:k], PeerPublicKey: input[k:l], ServerSignature: input[l:]}, nil
+	return PQProofRequest{
+		Role: role, ChannelBinding: input[:i], ClientNonce: input[i:j],
+		ServerNonce: input[j:k], PeerPublicKey: input[k:l], ServerSignature: input[l:],
+	}, nil
 }
 
 // LoadPQProofSigner restricts a dedicated signer to its configured node role
@@ -443,8 +446,10 @@ func (id *PQIdentity) ClientHandshake(ctx context.Context, conn net.Conn) (strin
 	}
 
 	proof := sha512.Sum512(append(append([]byte{}, transcript[:]...), signatureS...))
-	signatureC, err := id.sign(ctx, PQProofRequest{Role: PQProofClient, ChannelBinding: binding, ClientNonce: nonceC,
-		ServerNonce: nonceS, PeerPublicKey: publicKeyS, ServerSignature: signatureS}, proof[:])
+	signatureC, err := id.sign(ctx, PQProofRequest{
+		Role: PQProofClient, ChannelBinding: binding, ClientNonce: nonceC,
+		ServerNonce: nonceS, PeerPublicKey: publicKeyS, ServerSignature: signatureS,
+	}, proof[:])
 	if err != nil {
 		return "", err
 	}
@@ -487,8 +492,10 @@ func (id *PQIdentity) ServerHandshake(ctx context.Context, conn net.Conn) (strin
 		return "", fmt.Errorf("generate server nonce: %w", err)
 	}
 	transcript := pqTranscript(binding, nonceC, publicKeyC, nonceS, id.publicKey)
-	signatureS, err := id.sign(ctx, PQProofRequest{Role: PQProofServer, ChannelBinding: binding, ClientNonce: nonceC,
-		ServerNonce: nonceS, PeerPublicKey: publicKeyC}, transcript[:])
+	signatureS, err := id.sign(ctx, PQProofRequest{
+		Role: PQProofServer, ChannelBinding: binding, ClientNonce: nonceC,
+		ServerNonce: nonceS, PeerPublicKey: publicKeyC,
+	}, transcript[:])
 	if err != nil {
 		return "", err
 	}

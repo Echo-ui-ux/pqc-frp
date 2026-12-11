@@ -26,9 +26,11 @@ const (
 	tokenAppContainerSID = 31
 )
 
-var userenv = windows.NewLazySystemDLL("userenv.dll")
-var createProfile = userenv.NewProc("CreateAppContainerProfile")
-var deriveSID = userenv.NewProc("DeriveAppContainerSidFromAppContainerName")
+var (
+	userenv       = windows.NewLazySystemDLL("userenv.dll")
+	createProfile = userenv.NewProc("CreateAppContainerProfile")
+	deriveSID     = userenv.NewProc("DeriveAppContainerSidFromAppContainerName")
+)
 
 type securityCapabilities struct {
 	sid          *windows.SID

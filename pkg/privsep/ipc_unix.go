@@ -25,6 +25,7 @@ func parseUnixPeer(value string) (Peer, error) {
 	}
 	return Peer(strconv.FormatUint(n, 10)), nil
 }
+
 func unixDial(ctx context.Context, path string, peer Peer) (net.Conn, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("absolute IPC socket path required")
@@ -39,6 +40,7 @@ func unixDial(ctx context.Context, path string, peer Peer) (net.Conn, error) {
 	}
 	return conn, nil
 }
+
 func unixListen(path string) (net.Listener, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("absolute IPC socket path required")
@@ -47,7 +49,7 @@ func unixListen(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = os.Chmod(path, 0660); err != nil {
+	if err = os.Chmod(path, 0o660); err != nil {
 		l.Close()
 		return nil, fmt.Errorf("set IPC socket mode: %w", err)
 	}

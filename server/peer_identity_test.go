@@ -4,10 +4,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/fatedier/frp/pkg/msg"
 	"github.com/fatedier/frp/pkg/proto/wire"
 	"github.com/fatedier/frp/server/registry"
-	"github.com/stretchr/testify/require"
 )
 
 func TestPeerIdentitySession(t *testing.T) {

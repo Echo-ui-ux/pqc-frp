@@ -91,7 +91,7 @@ func testPolicyProcess(t *testing.T, policy Policy, name string, env ...string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, data, 0600); err != nil {
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -115,7 +115,7 @@ func TestLandlockFileBoundary(t *testing.T) {
 		if _, err := os.ReadFile(filepath.Join(root, "foreign")); !errors.Is(err, os.ErrPermission) {
 			t.Fatalf("foreign readable file was not denied by Landlock: %v", err)
 		}
-		if err := os.WriteFile(filepath.Join(root, "allowed"), []byte("modified"), 0600); !errors.Is(err, os.ErrPermission) {
+		if err := os.WriteFile(filepath.Join(root, "allowed"), []byte("modified"), 0o600); !errors.Is(err, os.ErrPermission) {
 			t.Fatalf("sandbox allowed writes: %v", err)
 		}
 		return
@@ -123,7 +123,7 @@ func TestLandlockFileBoundary(t *testing.T) {
 	requireLandlock(t)
 	dir := t.TempDir()
 	for _, name := range []string{"allowed", "foreign"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("synthetic"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("synthetic"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -186,7 +186,7 @@ func TestLandlockIPCAndTCPDial(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	for _, n := range []string{"allow", "deny", "listen"} {
-		if err := os.Mkdir(filepath.Join(dir, n), 0700); err != nil {
+		if err := os.Mkdir(filepath.Join(dir, n), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -223,7 +223,7 @@ func TestSandboxPolicyRejectsFallback(t *testing.T) {
 		{`{"Role":"tls-server","ReadFiles":["/"]}`, "not the root"},
 		{`{"Role":"tls-server"} {}`, "exactly one"},
 	} {
-		if err := os.WriteFile(path, []byte(fixture.policy), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(fixture.policy), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := EnterFromEnv("tls-server"); err == nil || !strings.Contains(err.Error(), fixture.errorText) {

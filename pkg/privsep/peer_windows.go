@@ -27,8 +27,11 @@ const (
 	pipePeerRights = windows.FILE_READ_DATA | windows.FILE_WRITE_DATA |
 		windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL | windows.SYNCHRONIZE
 )
-const pipeAuthHello = "PQIPC-WIN-1\x01"
-const pipeAuthAck = "PQIPC-WIN-1\x02"
+
+const (
+	pipeAuthHello = "PQIPC-WIN-1\x01"
+	pipeAuthAck   = "PQIPC-WIN-1\x02"
+)
 
 var (
 	impersonatePipeClient = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
@@ -122,16 +125,19 @@ func (c *windowsIPCConn) Read(b []byte) (int, error) {
 	defer c.reader.Unlock()
 	return c.Conn.Read(b)
 }
+
 func (c *windowsIPCConn) Write(b []byte) (int, error) {
 	c.writer.Lock()
 	defer c.writer.Unlock()
 	return c.Conn.Write(b)
 }
+
 func (c *windowsIPCConn) CloseWrite() error {
 	c.writer.Lock()
 	defer c.writer.Unlock()
 	return c.Conn.(interface{ CloseWrite() error }).CloseWrite()
 }
+
 func Verify(conn net.Conn, p Peer) error {
 	c, ok := conn.(*windowsIPCConn)
 	if !ok || p == "" || c.peer != p {

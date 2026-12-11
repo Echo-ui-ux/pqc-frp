@@ -46,7 +46,7 @@ func TestReconnectionSignerComponent(t *testing.T) {
 	d := t.TempDir()
 	kf, pf := filepath.Join(d, "server.pqkey"), filepath.Join(d, "client.pub")
 	for path, data := range map[string][]byte{kf: key, pf: peer} {
-		if err := os.WriteFile(path, data, 0600); err != nil {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

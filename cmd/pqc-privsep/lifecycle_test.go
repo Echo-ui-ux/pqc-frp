@@ -34,6 +34,7 @@ func localPair(t *testing.T) (*net.TCPConn, *net.TCPConn) {
 	}
 	return a, b
 }
+
 func TestRelayHalfCloseLargeResponse(t *testing.T) {
 	a, x := localPair(t)
 	b, y := localPair(t)
@@ -69,6 +70,7 @@ func TestRelayHalfCloseLargeResponse(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
 func TestRelayIdleAndDrain(t *testing.T) {
 	for _, half := range []bool{false, true} {
 		a, x := localPair(t)
@@ -94,6 +96,7 @@ func TestRelayIdleAndDrain(t *testing.T) {
 		}
 	}
 }
+
 func TestRelayShutdown(t *testing.T) {
 	_, x := localPair(t)
 	_, y := localPair(t)

@@ -8,8 +8,10 @@ import (
 	"strings"
 )
 
-const identityHeader = "PQRD\x01"
-const fingerprintPrefix = "sha256:"
+const (
+	identityHeader    = "PQRD\x01"
+	fingerprintPrefix = "sha256:"
+)
 
 // This header is local IPC metadata. Only consume it after OS peer verification.
 // It is never sent to, or accepted from, a remote FRP client.

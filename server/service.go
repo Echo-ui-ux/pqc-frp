@@ -392,7 +392,6 @@ func NewService(cfg *v1.ServerConfig) (*Service, error) {
 			// tls first byte can be 0x16 only when vhost https port is not same with bind port
 			return int(data[0]) == netpkg.FRPTLSHeadByte || int(data[0]) == 0x16
 		})
-
 	}
 	// Create nat hole controller.
 	nc, err := nathole.NewController(time.Duration(cfg.NatHoleAnalysisDataReserveHours) * time.Hour)
@@ -1060,6 +1059,7 @@ func (svr *Service) RegisterWorkConn(
 ) error {
 	return svr.registerWorkConn(workConn, newMsg, workWireProtocol, workClientHelloPresent, "")
 }
+
 func (svr *Service) registerWorkConn(
 	workConn *msg.Conn, newMsg *msg.NewWorkConn, workWireProtocol string, workClientHelloPresent bool, peerIdentity string,
 ) error {

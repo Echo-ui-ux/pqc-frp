@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/fatedier/frp/pkg/rolesandbox"
 	"io"
 	"log"
 	"net"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/fatedier/frp/pkg/privsep"
+	"github.com/fatedier/frp/pkg/rolesandbox"
 	"github.com/fatedier/frp/pkg/transport"
 )
 
@@ -67,6 +67,7 @@ func main() {
 		log.Fatal(e)
 	}
 }
+
 func run(serviceCtx context.Context, c config) error {
 	serviceCtx, stopService := context.WithCancel(serviceCtx)
 	defer stopService()

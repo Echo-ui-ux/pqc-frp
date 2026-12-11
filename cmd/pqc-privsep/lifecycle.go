@@ -11,9 +11,11 @@ import (
 	"time"
 )
 
-var errRelayIdle = errors.New("relay idle timeout")
-var errRelayDrain = errors.New("relay half-close drain timeout")
-var errAdmission = errors.New("established relay limit reached")
+var (
+	errRelayIdle  = errors.New("relay idle timeout")
+	errRelayDrain = errors.New("relay half-close drain timeout")
+	errAdmission  = errors.New("established relay limit reached")
+)
 
 type limits struct {
 	pending, established   int
