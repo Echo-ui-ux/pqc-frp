@@ -14,13 +14,13 @@ func TestBaseSourceLoadReturnsClonedConfigurers(t *testing.T) {
 	src := NewConfigSource()
 
 	proxyCfg := &v1.TCPProxyConfig{
-		v1.ProxyBaseConfig{
+		ProxyBaseConfig: v1.ProxyBaseConfig{
 			Name: "proxy1",
 			Type: "tcp",
 		},
 	}
 	visitorCfg := &v1.STCPVisitorConfig{
-		v1.VisitorBaseConfig{
+		VisitorBaseConfig: v1.VisitorBaseConfig{
 			Name: "visitor1",
 			Type: "stcp",
 		},

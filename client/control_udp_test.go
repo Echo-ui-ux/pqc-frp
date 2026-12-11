@@ -74,10 +74,10 @@ func TestControlPropagatesBinaryUDPPacketCodecToWorkConn(t *testing.T) {
 
 	echoAddr := echoConn.LocalAddr().(*net.UDPAddr)
 	proxyCfg := &v1.UDPProxyConfig{
-		v1.ProxyBaseConfig{
+		ProxyBaseConfig: v1.ProxyBaseConfig{
 			Name: "udp",
 			Type: string(v1.ProxyTypeUDP),
-			v1.ProxyBackend{
+			ProxyBackend: v1.ProxyBackend{
 				LocalIP:   "127.0.0.1",
 				LocalPort: echoAddr.Port,
 			},

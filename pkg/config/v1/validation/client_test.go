@@ -83,14 +83,14 @@ func TestValidateClientFeatureGates(t *testing.T) {
 
 func TestGetClientConfigRequirements(t *testing.T) {
 	virtualNetProxy := &v1.STCPProxyConfig{
-		v1.ProxyBaseConfig{
-			v1.ProxyBackend{
+		ProxyBaseConfig: v1.ProxyBaseConfig{
+			ProxyBackend: v1.ProxyBackend{
 				Plugin: v1.TypedClientPluginOptions{Type: v1.PluginVirtualNet},
 			},
 		},
 	}
 	virtualNetVisitor := &v1.STCPVisitorConfig{
-		v1.VisitorBaseConfig{
+		VisitorBaseConfig: v1.VisitorBaseConfig{
 			Plugin: v1.TypedVisitorPluginOptions{Type: v1.VisitorPluginVirtualNet},
 		},
 	}
