@@ -39,7 +39,7 @@ func TestSeccompRoleBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Probe both the original thread and additional runtime threads.
-			for i := 0; i < 4; i++ {
+			for range 4 {
 				done := make(chan struct{})
 				go func() {
 					defer close(done)

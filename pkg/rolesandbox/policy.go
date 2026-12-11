@@ -46,11 +46,9 @@ func validate(p Policy, role string) error {
 			return errors.New("ephemeral port grants are not permitted")
 		}
 	}
-	for _, paths := range [][]string{p.ReadFiles, p.ListenIPC, p.DialIPC} {
-		for _, path := range paths {
-			if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) == path {
-				return fmt.Errorf("sandbox path must be absolute, normalized and not the root: %q", path)
-			}
+	for _, path := range slices.Concat(p.ReadFiles, p.ListenIPC, p.DialIPC) {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) == path {
+			return fmt.Errorf("sandbox path must be absolute, normalized and not the root: %q", path)
 		}
 	}
 	return nil

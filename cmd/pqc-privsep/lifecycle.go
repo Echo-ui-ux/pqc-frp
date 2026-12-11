@@ -87,10 +87,7 @@ func relay(ctx context.Context, a, b net.Conn, l limits) error {
 	}
 	go copySide(a, b)
 	go copySide(b, a)
-	interval := min(l.idle, l.drain) / 8
-	if interval < time.Millisecond {
-		interval = time.Millisecond
-	}
+	interval := max(min(l.idle, l.drain)/8, time.Millisecond)
 	tick := time.NewTicker(min(interval, time.Second))
 	defer tick.Stop()
 	// Close both ends before waiting on a failed copy, so blocked writes exit.
