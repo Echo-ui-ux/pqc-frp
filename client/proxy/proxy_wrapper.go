@@ -105,7 +105,7 @@ func NewWrapper(
 	baseInfo := cfg.GetBaseConfig()
 	xl := xlog.FromContextSafe(ctx).Spawn().AppendPrefix(baseInfo.Name)
 	pw := &Wrapper{
-		WorkingStatus{
+		WorkingStatus: WorkingStatus{
 			Name:  baseInfo.Name,
 			Type:  baseInfo.Type,
 			Phase: ProxyPhaseNew,

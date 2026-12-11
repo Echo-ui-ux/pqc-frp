@@ -686,7 +686,7 @@ func (ctl *Control) closeProxy(pxy proxy.Proxy) {
 
 	notifyContent := &plugin.CloseProxyContent{
 		User: ctl.loginUserInfo(),
-		msg.CloseProxy{
+		CloseProxy: msg.CloseProxy{
 			ProxyName: pxy.GetName(),
 		},
 	}
