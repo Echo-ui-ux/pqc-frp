@@ -89,6 +89,13 @@ linters:
       - unparam
       path: ^pkg/transport/pq_identity\.go$
       text: "is never used|always receives"
+    # Types that embed more than one struct (HTTPProxyConfig, HTTPSProxyConfig,
+    # TCPMuxProxyConfig) must keep the embedded field name in keyed literals:
+    # Go only allows eliding it when there is exactly one embedded field.
+    # modernize flags those anyway, so embedlit is off globally.
+    - linters:
+      - modernize
+      text: "embedlit"
     # Test helper that takes a host parameter so it stays usable for other
     # vhosts; only one call site passes a literal today.
     - linters:
