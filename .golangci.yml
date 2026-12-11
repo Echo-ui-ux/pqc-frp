@@ -81,6 +81,14 @@ linters:
     - linters:
       - unparam
       text: is always false
+    # The identity handshake helpers keep a uniform signature across the
+    # client/server and frame-read/write pairs: the magic and the resulting
+    # connection are part of that contract even where a single call site does
+    # not read them. Flattening them would make the pairs asymmetric.
+    - linters:
+      - unparam
+      path: ^pkg/transport/pq_identity\.go$
+      text: "is never used|always receives" 
     - linters:
       - staticcheck
       path: ^pkg/util/net/kcp\.go$

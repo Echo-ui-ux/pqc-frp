@@ -28,7 +28,13 @@ func (c config) lifecycleLimits() (limits, error) {
 		c.DrainSeconds < 0 || c.DrainSeconds > 3600 {
 		return limits{}, errors.New("lifecycle limit out of range")
 	}
-	l := limits{c.MaxPending, c.MaxEstablished, time.Duration(c.HandshakeSeconds) * time.Second, time.Duration(c.IdleSeconds) * time.Second, time.Duration(c.DrainSeconds) * time.Second}
+	l := limits{
+		c.MaxPending,
+		c.MaxEstablished,
+		time.Duration(c.HandshakeSeconds) * time.Second,
+		time.Duration(c.IdleSeconds) * time.Second,
+		time.Duration(c.DrainSeconds) * time.Second,
+	}
 	if l.pending == 0 {
 		l.pending = 32
 	}

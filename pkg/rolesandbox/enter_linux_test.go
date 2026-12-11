@@ -54,7 +54,8 @@ func TestSeccompRoleBoundary(t *testing.T) {
 			}
 			return
 		}
-		cmd := exec.Command(os.Args[0], "-test.run=^TestSeccompRoleBoundary$")
+		// Re-execs this test binary under a sandbox role; fixed args.
+		cmd := exec.Command(os.Args[0], "-test.run=^TestSeccompRoleBoundary$") //nolint:gosec // G702: fixed args
 		cmd.Env = append(os.Environ(), "PQC_TEST_SECCOMP_ROLE="+role)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", role, err, out)
@@ -96,7 +97,8 @@ func testPolicyProcess(t *testing.T, policy Policy, name string, env ...string) 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+name+"$")
+	// Re-execs this test binary inside the sandbox; name is a test constant.
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+name+"$") //nolint:gosec // G702: fixed args
 	cmd.Env = append(os.Environ(), Env+"="+path)
 	cmd.Env = append(cmd.Env, env...)
 	if out, err := cmd.CombinedOutput(); err != nil {

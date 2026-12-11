@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 const Env = "PQC_PRIVSEP_SANDBOX_POLICY"
@@ -40,11 +41,9 @@ func validate(p Policy, role string) error {
 	default:
 		return errors.New("unknown sandbox role")
 	}
-	for _, ports := range [][]uint16{p.BindTCP, p.DialTCP} {
-		for _, port := range ports {
-			if port == 0 {
-				return errors.New("ephemeral port grants are not permitted")
-			}
+	for _, port := range slices.Concat(p.BindTCP, p.DialTCP) {
+		if port == 0 {
+			return errors.New("ephemeral port grants are not permitted")
 		}
 	}
 	for _, paths := range [][]string{p.ReadFiles, p.ListenIPC, p.DialIPC} {

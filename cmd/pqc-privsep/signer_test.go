@@ -15,7 +15,7 @@ import (
 func TestSignerGuardBoundsBurstsAndRefills(t *testing.T) {
 	start := time.Unix(5, 0)
 	g := new(signerGuard)
-	for i := 0; i < int(signerBurst); i++ {
+	for i := range int(signerBurst) {
 		if !g.allow(start) {
 			t.Fatalf("burst ended at %d", i)
 		}
@@ -23,7 +23,7 @@ func TestSignerGuardBoundsBurstsAndRefills(t *testing.T) {
 	if g.allow(start) || g.allow(start.Add(-time.Second)) {
 		t.Fatal("burst or clock rollback refilled tokens")
 	}
-	for i := 0; i < int(signerRate); i++ {
+	for i := range int(signerRate) {
 		if !g.allow(start.Add(time.Second)) {
 			t.Fatalf("refill ended at %d", i)
 		}

@@ -90,7 +90,7 @@ func run(serviceCtx context.Context, c config) error {
 	}
 	if strings.HasPrefix(c.Role, "tls-") || c.Role == "signer" {
 		if err = restrictUnix(); err != nil {
-			return fmt.Errorf("Unix-only seccomp failed: %w", err)
+			return fmt.Errorf("unix-only seccomp failed: %w", err)
 		}
 	}
 	var listener net.Listener

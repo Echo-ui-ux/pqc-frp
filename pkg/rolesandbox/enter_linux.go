@@ -24,10 +24,10 @@ func enter(p Policy) error {
 	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
 	// ABI 9 is needed for pathname Unix socket allowlisting.
 	if errno != 0 {
-		return fmt.Errorf("Landlock ABI query failed: %w", errno)
+		return fmt.Errorf("landlock ABI query failed: %w", errno)
 	}
 	if abi < 9 {
-		return fmt.Errorf("Landlock ABI >= 9 required (found %d)", abi)
+		return fmt.Errorf("landlock ABI >= 9 is required (found %d)", abi)
 	}
 	r := unix.LandlockRulesetAttr{
 		// ABI 9 covers known filesystem rights between EXECUTE and RESOLVE_UNIX.

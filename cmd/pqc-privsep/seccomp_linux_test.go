@@ -51,7 +51,9 @@ func TestUnixOnlySandbox(t *testing.T) {
 		}
 		return
 	}
-	p := exec.Command(os.Args[0], "-test.run=^TestUnixOnlySandbox$", "-test.v")
+	// Re-executes this test binary to run inside the sandbox; the arguments
+	// are fixed strings, not untrusted input.
+	p := exec.Command(os.Args[0], "-test.run=^TestUnixOnlySandbox$", "-test.v") //nolint:gosec // G702: fixed args
 	p.Env = append(os.Environ(), "PQC_SANDBOX_TEST_CHILD=1")
 	b, err := p.CombinedOutput()
 	if err != nil {
